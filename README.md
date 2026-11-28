@@ -114,12 +114,9 @@ From a QML view: `logos.callModuleAsync("drand_core", "verify", [round, sig], cb
 The format is the one drand's `tle` CLI, [tlock-rs](https://github.com/thibmeu/tlock-rs) and
 [tlock-js](https://github.com/drand/tlock-js) use. `core/test/tlock_test.cpp` checks both directions
 against tlock-rs: a file sealed by tlock-rs opens here, and files sealed here (empty, short, and
->64 KiB, which spans two payload chunks) open in tlock-rs. Try it with `tle`:
-
-```sh
-# seal in the drand view, "Copy ciphertext", save as msg.age, then after the round:
-tle -d -n quicknet msg.age      # or the other way: tle -e -D 1m ... and paste into "Open"
-```
+>64 KiB, which spans two payload chunks) open in tlock-rs. To try the interop yourself: in the view, seal a message and press "Copy ciphertext"; any tlock
+tool (`tle`, tlock-rs's `tlock_age`, tlock-js) opens it after its round when pointed at drand's
+quicknet chain. The other way, paste a quicknet tlock file into "Open a tlock ciphertext".
 
 Use it for commit–reveal (seal the move, reveal happens by itself), sealed-bid auctions, hidden
 votes until a deadline, or a message to the future. Sealed items in the demo are kept in the
