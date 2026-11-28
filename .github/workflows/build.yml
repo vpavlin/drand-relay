@@ -1,0 +1,53 @@
+# Build drand_core and the drand view for every platform Basecamp ships (Linux x86_64, Linux ARM64,
+# macOS Apple Silicon). Each runner uploads its .lgx files; a release merges them into one package
+# per module (lgx merge, see RELEASING.md).
+#
+#   gh workflow run build.yml --repo vpavlin/drand-relay           # or push a tag v*
+name: Build modules
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://cache.nix.logos.co/public
+            extra-trusted-public-keys = public:Z1wyVBEx8PHbXujYB52Mysv9Rd8rWIhyQ3bQyef9yy4=
+            accept-flake-config = true
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          nix build --accept-flake-config ./core#lgx-portable -o res-core
+          cp res-core/*.lgx out/drand_core.lgx
+          nix build --accept-flake-config ./ui#lgx-portable -o res-ui
+          cp res-ui/*.lgx out/drand.lgx
+          ls -la out
+      # ARMv8.0 machines (e.g. a Lenovo Duet) die on inline LSE atomics (ARMv8.1): fail the build instead.
+      - name: No inline LSE atomics (linux-arm64)
+        if: matrix.runner == 'ubuntu-24.04-arm'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir x && tar xzf out/drand_core.lgx -C x
+          so=$(find x -name 'drand_core_plugin.so')
+          n=$(objdump -d "$so" | grep -v '__aarch64_' | grep -cE '\s(ldadd|ldclr|ldeor|ldset|swp|cas)[a-z]*\s' || true)
+          echo "inline LSE instructions: $n"
+          [ "$n" = "0" ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lgx-${{ matrix.runner }}
+          path: out/

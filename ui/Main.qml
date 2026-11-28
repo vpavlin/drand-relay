@@ -184,7 +184,7 @@ Item {
         return n + suf + " round"
     }
     function stamp(t) { return t ? new Date(t * 1000).toLocaleString(Qt.locale(), "yyyy-MM-dd HH:mm:ss") : "" }
-    function short(h) { return h && h.length > 20 ? h.substr(0, 12) + "…" + h.substr(h.length - 8) : (h || "") }
+    function shortHex(h) { return h && h.length > 20 ? h.substr(0, 12) + "…" + h.substr(h.length - 8) : (h || "") }
     function srcLabel(s) { return s === "delivery" ? "Logos Delivery" : s === "relay" ? "relayed by this node" : s === "http" ? "drand HTTP" : s }
     function nodeLine() {
         var n = root.node || {}
@@ -206,6 +206,7 @@ Item {
     // ── reusable pieces
     component Label2: Text { color: root.cSub; font.pixelSize: 12; textFormat: Text.PlainText }
     component Value: Text { color: root.cText; font.pixelSize: 14; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
+    component Btn: LogosButton { Layout.preferredHeight: 32; Layout.preferredWidth: 96 }
     component Card: Rectangle {
         color: root.cSurface; radius: 10; border.color: root.cLine; border.width: 1
         Layout.fillWidth: true
@@ -271,7 +272,7 @@ Item {
                             Text { id: okText; anchors.centerIn: parent; text: "✓ BLS-verified"; color: root.cOk; font.pixelSize: 11; textFormat: Text.PlainText }
                         }
                         Item { Layout.fillWidth: true }
-                        LogosButton { text: "Fetch latest"; enabled: !root.acting.fetchLatest; onClicked: root.act("fetchLatest", [], "Fetching the latest round") }
+                        Btn { Layout.preferredWidth: 120; text: "Fetch latest"; enabled: !root.acting.fetchLatest; onClicked: root.act("fetchLatest", [], "Fetching the latest round") }
                     }
                     Text {
                         text: root.latest ? "#" + root.latest.round : "No round yet"
@@ -286,14 +287,14 @@ Item {
                         visible: !!root.latest
                         Layout.fillWidth: true
                         Value { text: root.latest ? root.latest.randomness : ""; font.family: root.mono; font.pixelSize: 13; Layout.fillWidth: true }
-                        LogosButton { text: "Copy"; onClicked: root.copy(root.latest.randomness) }
+                        Btn { Layout.preferredWidth: 72; text: "Copy"; onClicked: root.copy(root.latest.randomness) }
                     }
                     Label2 { text: "Signature"; visible: !!root.latest }
                     RowLayout {
                         visible: !!root.latest
                         Layout.fillWidth: true
                         Value { text: root.latest ? root.latest.sig : ""; font.family: root.mono; font.pixelSize: 12; color: root.cSub; Layout.fillWidth: true }
-                        LogosButton { text: "Copy"; onClicked: root.copy(root.latest.sig) }
+                        Btn { Layout.preferredWidth: 72; text: "Copy"; onClicked: root.copy(root.latest.sig) }
                     }
                     Label2 {
                         text: "Current quicknet round: #" + Math.floor((root.nowSecs - (root.chain.genesis || 1692803367)) / (root.chain.period || 3) + 1)
@@ -325,7 +326,7 @@ Item {
                                 Layout.fillWidth: true
                                 spacing: 10
                                 Text { text: "#" + modelData.round; color: root.cText; font.family: root.mono; font.pixelSize: 13; textFormat: Text.PlainText; Layout.preferredWidth: 100 }
-                                Text { text: root.short(modelData.randomness); color: root.cSub; font.family: root.mono; font.pixelSize: 12; textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: root.shortHex(modelData.randomness); color: root.cSub; font.family: root.mono; font.pixelSize: 12; textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight }
                                 Text { text: root.srcLabel(modelData.source); color: modelData.source === "delivery" ? root.cOk : root.cFaint; font.pixelSize: 11; textFormat: Text.PlainText }
                             }
                         }
@@ -344,7 +345,8 @@ Item {
                         RowLayout {
                             Label2 { text: "RELAY" }
                             Item { Layout.fillWidth: true }
-                            LogosButton {
+                            Btn {
+                                Layout.preferredWidth: 130
                                 text: root.relay.enabled ? "Stop relaying" : "Start relaying"
                                 enabled: !root.acting.setRelay
                                 onClicked: root.act("setRelay", [root.relay.enabled ? "false" : "true"],
@@ -369,13 +371,14 @@ Item {
                         }
                         Value { visible: !!root.relay.lastError; text: root.relay.lastError || ""; color: root.cBad; font.pixelSize: 12; Layout.fillWidth: true }
                         RowLayout {
-                            spacing: 8
+                            spacing: 6
                             Label2 { text: "Every" }
-                            Field { id: stepField; implicitWidth: 56; text: String(root.relay.step || 3); validator: IntValidator { bottom: 1; top: 1200 } }
+                            Field { id: stepField; implicitWidth: 48; text: String(root.relay.step || 3); validator: IntValidator { bottom: 1; top: 1200 } }
                             Label2 { text: "rounds, at most" }
-                            Field { id: capField; implicitWidth: 64; text: String(root.relay.maxPerWindow || 75); validator: IntValidator { bottom: 1; top: 100000 } }
+                            Field { id: capField; implicitWidth: 56; text: String(root.relay.maxPerWindow || 75); validator: IntValidator { bottom: 1; top: 100000 } }
                             Label2 { text: "per 10 min" }
-                            LogosButton {
+                            Btn {
+                                Layout.preferredWidth: 64
                                 text: "Save"
                                 enabled: !root.acting.setConfig
                                 onClicked: root.act("setConfig", [JSON.stringify({ step: parseInt(stepField.text), maxPerWindow: parseInt(capField.text) })], "Relay settings saved")
@@ -413,7 +416,8 @@ Item {
                             Label2 { text: "In" }
                             Field { id: minsField; implicitWidth: 70; text: "10"; validator: DoubleValidator { bottom: 0 } }
                             Label2 { text: "minutes" }
-                            LogosButton {
+                            Btn {
+                                Layout.preferredWidth: 110
                                 text: "Find round"
                                 onClicked: {
                                     var t = Math.ceil(root.nowSecs + parseFloat(minsField.text || "0") * 60)
@@ -431,7 +435,7 @@ Item {
                             Label2 { text: "Seal to round" }
                             RowLayout {
                                 Value { text: tlCol.answer ? "#" + tlCol.answer.relayedRound : ""; font.family: root.mono; font.bold: true }
-                                LogosButton { text: "Copy"; onClicked: root.copy(String(tlCol.answer.relayedRound)) }
+                                Btn { Layout.preferredWidth: 72; text: "Copy"; onClicked: root.copy(String(tlCol.answer.relayedRound)) }
                             }
                             Label2 { text: "Opens" }
                             Value { text: tlCol.answer ? root.stamp(tlCol.answer.relayedTime) + "  (" + root.until(tlCol.answer.relayedTime) + ")" : "" }
@@ -458,7 +462,7 @@ Item {
                         Field { id: vRound; Layout.fillWidth: true; placeholderText: "Round number"; validator: RegularExpressionValidator { regularExpression: /[0-9]{0,19}/ } }
                         Field { id: vSig; Layout.fillWidth: true; placeholderText: "Signature (96 hex characters)"; font.family: root.mono }
                         RowLayout {
-                            LogosButton {
+                            Btn {
                                 text: "Verify"
                                 enabled: vRound.text.length > 0 && vSig.text.length > 0
                                 onClicked: root.core("verify", [vRound.text.trim(), vSig.text.trim()], function (raw) {
@@ -467,7 +471,8 @@ Item {
                                     vCol.result = o
                                 })
                             }
-                            LogosButton {
+                            Btn {
+                                Layout.preferredWidth: 110
                                 text: "Use latest"
                                 enabled: !!root.latest
                                 onClicked: { vRound.text = String(root.latest.round); vSig.text = root.latest.sig }
@@ -477,7 +482,7 @@ Item {
                             visible: !!vCol.result
                             Layout.fillWidth: true; font.pixelSize: 13; wrapMode: Text.WordWrap
                             color: vCol.result && vCol.result.valid ? root.cOk : root.cBad
-                            text: !vCol.result ? "" : vCol.result.valid ? "✓ Valid quicknet round. Randomness " + root.short(vCol.result.randomness)
+                            text: !vCol.result ? "" : vCol.result.valid ? "✓ Valid quicknet round. Randomness " + root.shortHex(vCol.result.randomness)
                                                                        : "✗ " + (vCol.result.error || "Not valid")
                         }
                     }
@@ -495,7 +500,8 @@ Item {
                     RowLayout {
                         Label2 { text: "ABOUT" }
                         Item { Layout.fillWidth: true }
-                        LogosButton {
+                        Btn {
+                            Layout.preferredWidth: 150
                             text: "Copy diagnostics"
                             onClicked: root.copy(JSON.stringify({ view: "0.1.0", core: root.version, topic: root.topic, node: root.node,
                                                                   counters: root.counters, relay: root.relay, latest: root.latest ? root.latest.round : null }, null, 1))
@@ -503,7 +509,7 @@ Item {
                     }
                     Value {
                         Layout.fillWidth: true; color: root.cSub; font.pixelSize: 12; wrapMode: Text.WordWrap
-                        text: "Rounds come from drand's quicknet (" + root.short(root.chain.hash) + "), signed by the League of Entropy's threshold key. "
+                        text: "Rounds come from drand's quicknet (" + root.shortHex(root.chain.hash) + "), signed by the League of Entropy's threshold key. "
                               + "Every round is checked against quicknet's public key before it is shown, so a relay can't forge one. "
                               + "Received " + (root.counters.received || 0) + ", verified " + (root.counters.verified || 0)
                               + ", rejected " + (root.counters.rejected || 0) + ".  drand_core " + root.version + " · view 0.1.0"

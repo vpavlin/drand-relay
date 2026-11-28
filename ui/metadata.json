@@ -1,0 +1,26 @@
+{
+  "name": "drand",
+  "display_name": "drand",
+  "icon": "icon.png",
+  "version": "0.1.0",
+  "type": "ui_qml",
+  "category": "network",
+  "description": "drand public randomness and timelock rounds over Logos Delivery: latest verified round, relay switch, which round opens when, verify a round",
+  "view": "Main.qml",
+  "dependencies": [
+    "drand_core"
+  ],
+  "nix": {
+    "packages": {
+      "build": [],
+      "runtime": []
+    },
+    "external_libraries": [],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [],
+      "extra_link_libraries": []
+    }
+  }
+}
