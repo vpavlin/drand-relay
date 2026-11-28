@@ -44,10 +44,12 @@ jobs:
           set -euo pipefail
           mkdir x && tar xzf out/drand_core.lgx -C x
           so=$(find x -name 'drand_core_plugin.so')
+          objdump -d "$so" | awk '/^[0-9a-f]+ <.*>:$/ {fn=$2} /\s(ldadd|ldclr|ldeor|ldset|swp|cas)[a-z]*\s/ && fn !~ /__aarch64_/ {print fn, $0}' | head -40
           n=$(objdump -d "$so" | grep -v '__aarch64_' | grep -cE '\s(ldadd|ldclr|ldeor|ldset|swp|cas)[a-z]*\s' || true)
           echo "inline LSE instructions: $n"
           [ "$n" = "0" ]
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: lgx-${{ matrix.runner }}
           path: out/
