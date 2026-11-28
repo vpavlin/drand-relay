@@ -13,3 +13,5 @@ timelock encryption (tlock) and public randomness over Delivery.
 - Fallback for clients: fetch the same round from `https://api.drand.sh/<chain>/public/<N>`.
 
 Deploy: `relay.py` → `/root/drand-relay/`, `drand-relay.service` → `/etc/systemd/system/`.
+
+License: MIT or Apache-2.0, at your option.
