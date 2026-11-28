@@ -176,6 +176,9 @@ Tests: `core/test/verify_test.cpp` checks BLS verification against a real quickn
 `core/test/tlock_test.cpp` checks tlock interop with tlock-rs (see `core/test/README.md`).
 `ui/harness/` renders the view offscreen against a running `drand_core`.
 
+blst is compiled from source inside the module build (`blst-src` flake input, v0.3.14) with
+`__BLST_PORTABLE__`, so the module runs on any x86_64 CPU and picks the ADX/BMI2 code at run time.
+
 `core/src/delivery_transport.hpp` and `segment_compat.hpp` are vendored from
 [loam-basecamp](https://github.com/vpavlin/loam-basecamp) (`core/include/loam/`, efaeaec): the node
 lifecycle (create or adopt, start, peerless reconnect) and the Loam wire format.

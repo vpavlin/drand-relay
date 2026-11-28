@@ -1,5 +1,22 @@
 {
   "nodes": {
+    "blst-src": {
+      "flake": false,
+      "locked": {
+        "lastModified": 1739372843,
+        "narHash": "sha256-IlbNMLBjs/dvGogcdbWQIL+3qwy7EXJbIDpo4xBd4bY=",
+        "owner": "supranational",
+        "repo": "blst",
+        "rev": "8c7db7fe8d2ce6e76dc398ebd4d475c0ec564355",
+        "type": "github"
+      },
+      "original": {
+        "owner": "supranational",
+        "ref": "v0.3.14",
+        "repo": "blst",
+        "type": "github"
+      }
+    },
     "crane": {
       "locked": {
         "lastModified": 1780532242,
@@ -538328,6 +538345,7 @@
     },
     "root": {
       "inputs": {
+        "blst-src": "blst-src",
         "delivery_module": "delivery_module",
         "logos-module-builder": "logos-module-builder_127"
       }

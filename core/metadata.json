@@ -2,7 +2,7 @@
   "name": "drand_core",
   "display_name": "drand Core",
   "icon": "icon.png",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "core",
   "interface": "universal",
   "category": "network",
@@ -14,7 +14,6 @@
   "nix": {
     "packages": {
       "build": [
-        "blst",
         "openssl"
       ],
       "runtime": []

@@ -12,10 +12,24 @@ endif()
 # HTTP to the drand API. Qt Network ships with Basecamp/logosctl.
 find_package(Qt6 REQUIRED COMPONENTS Network)
 
-# BLS12-381 (blst), linked statically so the package needs no extra runtime library.
 find_package(OpenSSL REQUIRED)
-find_path(BLST_INCLUDE_DIR blst.h REQUIRED)
-find_library(BLST_LIBRARY NAMES libblst.a blst REQUIRED)
+
+# BLS12-381 (blst), compiled here from source (BLST_SRC, set by flake.nix) and linked statically.
+# __BLST_PORTABLE__: choose the ADX/BMI2 code at run time, so the module also runs on x86_64
+# CPUs without them (a library built with -D__ADX__ dies with SIGILL there).
+if(NOT DEFINED BLST_SRC)
+    set(BLST_SRC "$ENV{BLST_SRC}")
+endif()
+if(NOT EXISTS "${BLST_SRC}/src/server.c")
+    message(FATAL_ERROR "blst source not found: set BLST_SRC (flake.nix does)")
+endif()
+enable_language(C ASM)
+add_library(blst_portable STATIC "${BLST_SRC}/src/server.c" "${BLST_SRC}/build/assembly.S")
+target_compile_definitions(blst_portable PRIVATE __BLST_PORTABLE__)
+target_compile_options(blst_portable PRIVATE -O2 -fno-builtin)
+set_target_properties(blst_portable PROPERTIES POSITION_INDEPENDENT_CODE ON AUTOMOC OFF)
+set(BLST_INCLUDE_DIR "${BLST_SRC}/bindings")
+set(BLST_LIBRARY blst_portable)
 
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/metadata.json" METADATA_JSON)
 string(JSON MODULE_NAME GET ${METADATA_JSON} name)
