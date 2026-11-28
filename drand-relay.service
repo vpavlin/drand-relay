@@ -1,0 +1,13 @@
+[Unit]
+Description=drand quicknet -> Logos Delivery relay (/drand/1/quicknet/json), sends via the logos-pin hub's logosctl session (no node of its own)
+After=pin-hub.service network-online.target
+Wants=pin-hub.service
+
+[Service]
+ExecStart=/usr/bin/python3 -u /root/drand-relay/relay.py
+Restart=always
+RestartSec=10
+Environment=DRAND_STEP=3
+
+[Install]
+WantedBy=multi-user.target
