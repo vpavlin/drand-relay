@@ -63,7 +63,10 @@ def ctl(*args, timeout=30):
 
 
 def send(msg):
-    body = base64.b64encode(json.dumps(msg, separators=(",", ":")).encode()).decode()
+    # Loam wire (loam_core, loam-transport): the message bytes on the wire are the BASE64 TEXT of the
+    # JSON, and {"_bytes"} adds delivery's own base64 layer on top.
+    inner = base64.b64encode(json.dumps(msg, separators=(",", ":")).encode())
+    body = base64.b64encode(inner).decode()
     reply = ctl("call", "delivery_module", "send", "str:" + TOPIC, "json:" + json.dumps({"_bytes": body}))
     res = reply.get("result")
     if isinstance(res, str):
