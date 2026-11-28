@@ -1,0 +1,526 @@
+// drand - a Basecamp view over the drand_core module: drand quicknet rounds on Logos Delivery.
+//
+// Pure QML. Every call goes to drand_core through callVia (logos.callModuleAsync; never a blocking
+// call in a view). The view renders drand_core.snapshot(), polled every 3 s (one quicknet period)
+// and refreshed on the stateChanged event; lists are only rebuilt when their part changed.
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+import Logos.Theme
+import Logos.Controls
+
+Item {
+    id: root
+    width: 980
+    height: 760
+
+    // ── colours: design-system tokens with fallbacks (a missing token is undefined, not fatal)
+    function tok(v, fb) { return (v === undefined || v === null) ? fb : v }
+    readonly property var pal: (typeof Theme !== "undefined" && Theme.palette) ? Theme.palette : ({})
+    readonly property color cBg: tok(pal.background, "#141416")
+    readonly property color cSurface: tok(pal.surface, "#1c1c20")
+    readonly property color cRaised: tok(pal.surfaceRaised, "#26262c")
+    readonly property color cText: tok(pal.text, "#ececf1")
+    readonly property color cSub: tok(pal.textSecondary, "#a8a8b3")
+    readonly property color cFaint: tok(pal.textTertiary, "#74747f")
+    readonly property color cLine: tok(pal.borderHairline, "#2e2e36")
+    readonly property color cAccent: tok(pal.primary, "#ff7a3d")
+    readonly property color cOk: tok(pal.success, "#5fbf7f")
+    readonly property color cWarn: tok(pal.warning, "#e0b04a")
+    readonly property color cBad: tok(pal.error, "#ef6f6c")
+    readonly property string mono: "monospace"
+
+    // ── core bridge
+    readonly property string coreName: "drand_core"
+    readonly property int callTimeoutMs: 20000
+    function _deliver(cb, raw) {
+        if (!cb) return
+        try { cb(raw === undefined || raw === null ? "" : raw) } catch (e) { console.warn("drand view: callback error: " + e) }
+    }
+    function callVia(module, method, args, cb) {
+        var a = args || []
+        if (typeof logos === "undefined" || logos === null) { Qt.callLater(function () { root._deliver(cb, "") }); return }
+        if (typeof logos.callModuleAsync === "function") {
+            try { logos.callModuleAsync(module, method, a, function (res) { root._deliver(cb, res) }, root.callTimeoutMs) }
+            catch (e) { Qt.callLater(function () { root._deliver(cb, "") }) }
+            return
+        }
+        Qt.callLater(function () {
+            var raw = ""
+            try { raw = (typeof logos.callModule === "function") ? logos.callModule(module, method, a) : "" } catch (e) { raw = "" }
+            root._deliver(cb, raw)
+        })
+    }
+    function core(method, args, cb) { root.callVia(root.coreName, method, args, cb) }
+    // Results may arrive as JSON, or JSON-quoted once or twice.
+    function parse(raw) {
+        var v = raw
+        for (var i = 0; i < 3 && typeof v === "string"; i++) {
+            var s = v.trim()
+            if (s === "") return null
+            try { v = JSON.parse(s) } catch (e) { return null }
+        }
+        return (v && typeof v === "object") ? v : null
+    }
+
+    // ── state, split into parts that change independently
+    property var _seen: ({})
+    function keep(name, v) {
+        var s = JSON.stringify(v === undefined ? null : v)
+        if (root._seen[name] === s) return
+        root._seen[name] = s
+        root[name] = v
+    }
+    property var node: ({})
+    property var latest: null
+    property var recent: []
+    property var relay: ({})
+    property var counters: ({})
+    property var chain: ({})
+    property string version: ""
+    property string topic: ""
+    property int held: 0
+    property bool coreSeen: false
+    property int missedPolls: 0
+    property bool busy: false
+    property bool again: false
+    property double busySince: 0
+    // Local clock offset to the core's clock, so ages tick without polling.
+    property double clockSkew: 0
+    property double nowSecs: Date.now() / 1000
+
+    function apply(o) {
+        root.coreSeen = true
+        root.missedPolls = 0
+        if (o.now) root.clockSkew = o.now - Date.now() / 1000
+        root.keep("node", o.node || {})
+        root.keep("latest", o.latest || null)
+        root.keep("recent", o.recent || [])
+        root.keep("relay", o.relay || {})
+        root.keep("counters", o.counters || {})
+        root.keep("chain", o.chain || {})
+        root.version = o.version || ""
+        root.topic = o.topic || ""
+        root.held = o.held || 0
+    }
+
+    function refresh() {
+        if (root.busy && Date.now() - root.busySince < 45000) { root.again = true; return }
+        root.busy = true
+        root.busySince = Date.now()
+        root.core("snapshot", [], function (raw) {
+            var o = root.parse(raw)
+            if (o && o.ok) root.apply(o)
+            else root.missedPolls++
+            root.busy = false
+            if (root.again) { root.again = false; root.refresh() }
+        })
+    }
+
+    // Toast: every action reports how it went.
+    property string toastText: ""
+    property bool toastBad: false
+    function toast(msg, bad) { root.toastText = msg; root.toastBad = !!bad; toastTimer.restart() }
+    Timer { id: toastTimer; interval: 4000; onTriggered: root.toastText = "" }
+
+    // act(method, args, okMsg, onOk): a mutation; the core answers with the fresh state or an error.
+    property var acting: ({})
+    function act(method, args, okMsg, onOk) {
+        if (root.acting[method]) return
+        var a = Object.assign({}, root.acting); a[method] = true; root.acting = a
+        root.core(method, args, function (raw) {
+            var b = Object.assign({}, root.acting); delete b[method]; root.acting = b
+            var o = root.parse(raw)
+            if (!o) { root.toast("No answer - is drand_core installed and loaded?", true); return }
+            if (o.ok === false || o.error) { root.toast(o.error || "Failed", true); return }
+            if (o.node) root.apply(o)
+            if (okMsg) root.toast(okMsg, false)
+            if (onOk) onOk(o)
+        })
+    }
+
+    Timer { interval: 3000; running: true; repeat: true; onTriggered: root.refresh() }
+    Timer { interval: 1000; running: true; repeat: true; onTriggered: root.nowSecs = Date.now() / 1000 + root.clockSkew }
+
+    Connections {
+        target: (typeof logos !== "undefined") ? logos : null
+        ignoreUnknownSignals: true
+        function onModuleEventReceived(moduleName, eventName, data) {
+            if (moduleName === root.coreName && eventName === "stateChanged") {
+                var o = root.parse(Array.isArray(data) ? data[0] : data)
+                if (o && o.ok) root.apply(o)
+            }
+        }
+    }
+    Component.onCompleted: {
+        if (typeof logos !== "undefined" && logos && typeof logos.onModuleEvent === "function") {
+            try { logos.onModuleEvent(root.coreName, "stateChanged") } catch (e) {}
+        }
+        root.refresh()
+    }
+
+    // ── helpers
+    function ago(t) {
+        if (!t) return ""
+        var s = Math.max(0, Math.round(root.nowSecs - t))
+        if (s < 60) return s + " s ago"
+        if (s < 3600) return Math.floor(s / 60) + " min ago"
+        return Math.floor(s / 3600) + " h ago"
+    }
+    function until(t) {
+        var s = Math.round(t - root.nowSecs)
+        if (s <= 0) return "published"
+        if (s < 60) return "in " + s + " s"
+        if (s < 3600) return "in " + Math.floor(s / 60) + " min " + (s % 60) + " s"
+        if (s < 86400) return "in " + Math.floor(s / 3600) + " h " + Math.floor((s % 3600) / 60) + " min"
+        return "in " + Math.floor(s / 86400) + " d " + Math.floor((s % 86400) / 3600) + " h"
+    }
+    function ordinal(n) {
+        n = n || 0
+        if (n === 1) return "round"
+        var t = n % 100, u = n % 10
+        var suf = (t >= 11 && t <= 13) ? "th" : u === 1 ? "st" : u === 2 ? "nd" : u === 3 ? "rd" : "th"
+        return n + suf + " round"
+    }
+    function stamp(t) { return t ? new Date(t * 1000).toLocaleString(Qt.locale(), "yyyy-MM-dd HH:mm:ss") : "" }
+    function short(h) { return h && h.length > 20 ? h.substr(0, 12) + "…" + h.substr(h.length - 8) : (h || "") }
+    function srcLabel(s) { return s === "delivery" ? "Logos Delivery" : s === "relay" ? "relayed by this node" : s === "http" ? "drand HTTP" : s }
+    function nodeLine() {
+        var n = root.node || {}
+        if (!root.coreSeen) return root.missedPolls > 2 ? "drand_core not reachable" : "Connecting to drand_core…"
+        if (n.error) return "Delivery: " + n.error
+        if (!n.started) return "Delivery node not started"
+        if (!n.ready) return "Delivery: " + (n.status || "starting")
+        return "Delivery: " + n.peers + " peer" + (n.peers === 1 ? "" : "s") + (n.adopted ? " (shared node)" : "")
+    }
+    function nodeColor() {
+        var n = root.node || {}
+        if (!root.coreSeen || n.error) return root.cBad
+        if (!n.ready) return root.cWarn
+        return n.peers > 0 ? root.cOk : root.cWarn
+    }
+    function copy(text) { clip.text = text; clip.selectAll(); clip.copy(); root.toast("Copied", false) }
+    TextEdit { id: clip; visible: false }
+
+    // ── reusable pieces
+    component Label2: Text { color: root.cSub; font.pixelSize: 12; textFormat: Text.PlainText }
+    component Value: Text { color: root.cText; font.pixelSize: 14; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
+    component Card: Rectangle {
+        color: root.cSurface; radius: 10; border.color: root.cLine; border.width: 1
+        Layout.fillWidth: true
+    }
+    component Field: TextField {
+        color: root.cText; font.pixelSize: 13; selectByMouse: true
+        placeholderTextColor: root.cFaint
+        background: Rectangle { color: root.cRaised; radius: 6; border.color: parent.activeFocus ? root.cAccent : root.cLine }
+    }
+
+    Rectangle { anchors.fill: parent; color: root.cBg }
+
+    ScrollView {
+        id: scroll
+        anchors.fill: parent
+        contentWidth: availableWidth
+        clip: true
+
+        ColumnLayout {
+            width: scroll.availableWidth
+            spacing: 14
+
+            Item { Layout.preferredHeight: 4 }
+
+            // Header
+            RowLayout {
+                Layout.leftMargin: 20; Layout.rightMargin: 20
+                spacing: 12
+                ColumnLayout {
+                    spacing: 2
+                    Text { text: "drand"; color: root.cText; font.pixelSize: 24; font.bold: true; textFormat: Text.PlainText }
+                    Text {
+                        text: "Public randomness and timelock rounds from the League of Entropy, carried over Logos Delivery"
+                        color: root.cSub; font.pixelSize: 13; textFormat: Text.PlainText
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                Rectangle {
+                    radius: 14; color: root.cRaised; border.color: root.cLine
+                    implicitHeight: 28; implicitWidth: nodeText.implicitWidth + 34
+                    Rectangle { width: 9; height: 9; radius: 5; color: root.nodeColor(); anchors.left: parent.left; anchors.leftMargin: 12; anchors.verticalCenter: parent.verticalCenter }
+                    Text { id: nodeText; text: root.nodeLine(); color: root.cText; font.pixelSize: 12; textFormat: Text.PlainText
+                           anchors.left: parent.left; anchors.leftMargin: 27; anchors.verticalCenter: parent.verticalCenter }
+                }
+            }
+
+            // Latest round
+            Card {
+                Layout.leftMargin: 20; Layout.rightMargin: 20
+                implicitHeight: latestCol.implicitHeight + 32
+                ColumnLayout {
+                    id: latestCol
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                    spacing: 8
+                    RowLayout {
+                        spacing: 10
+                        Label2 { text: "LATEST ROUND" }
+                        Rectangle {
+                            visible: !!root.latest
+                            radius: 9; color: Qt.rgba(root.cOk.r, root.cOk.g, root.cOk.b, 0.15)
+                            implicitHeight: 20; implicitWidth: okText.implicitWidth + 16
+                            Text { id: okText; anchors.centerIn: parent; text: "✓ BLS-verified"; color: root.cOk; font.pixelSize: 11; textFormat: Text.PlainText }
+                        }
+                        Item { Layout.fillWidth: true }
+                        LogosButton { text: "Fetch latest"; enabled: !root.acting.fetchLatest; onClicked: root.act("fetchLatest", [], "Fetching the latest round") }
+                    }
+                    Text {
+                        text: root.latest ? "#" + root.latest.round : "No round yet"
+                        color: root.cText; font.pixelSize: 34; font.bold: true; font.family: root.mono; textFormat: Text.PlainText
+                    }
+                    Label2 {
+                        visible: !!root.latest
+                        text: root.latest ? root.stamp(root.latest.time) + "  ·  " + root.ago(root.latest.time) + "  ·  via " + root.srcLabel(root.latest.source) : ""
+                    }
+                    Label2 { text: "Randomness (sha256 of the signature)"; visible: !!root.latest; Layout.topMargin: 6 }
+                    RowLayout {
+                        visible: !!root.latest
+                        Layout.fillWidth: true
+                        Value { text: root.latest ? root.latest.randomness : ""; font.family: root.mono; font.pixelSize: 13; Layout.fillWidth: true }
+                        LogosButton { text: "Copy"; onClicked: root.copy(root.latest.randomness) }
+                    }
+                    Label2 { text: "Signature"; visible: !!root.latest }
+                    RowLayout {
+                        visible: !!root.latest
+                        Layout.fillWidth: true
+                        Value { text: root.latest ? root.latest.sig : ""; font.family: root.mono; font.pixelSize: 12; color: root.cSub; Layout.fillWidth: true }
+                        LogosButton { text: "Copy"; onClicked: root.copy(root.latest.sig) }
+                    }
+                    Label2 {
+                        text: "Current quicknet round: #" + Math.floor((root.nowSecs - (root.chain.genesis || 1692803367)) / (root.chain.period || 3) + 1)
+                              + "  ·  a new round every " + (root.chain.period || 3) + " s"
+                        color: root.cFaint
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.leftMargin: 20; Layout.rightMargin: 20
+                spacing: 14
+
+                // Recent rounds
+                Card {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 1
+                    implicitHeight: recentCol.implicitHeight + 32
+                    ColumnLayout {
+                        id: recentCol
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                        spacing: 6
+                        Label2 { text: "RECENT ROUNDS (" + root.held + " held)" }
+                        Label2 { visible: root.recent.length === 0; text: "Rounds appear here as they arrive over Delivery."; color: root.cFaint }
+                        Repeater {
+                            model: root.recent
+                            delegate: RowLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                spacing: 10
+                                Text { text: "#" + modelData.round; color: root.cText; font.family: root.mono; font.pixelSize: 13; textFormat: Text.PlainText; Layout.preferredWidth: 100 }
+                                Text { text: root.short(modelData.randomness); color: root.cSub; font.family: root.mono; font.pixelSize: 12; textFormat: Text.PlainText; Layout.fillWidth: true; elide: Text.ElideRight }
+                                Text { text: root.srcLabel(modelData.source); color: modelData.source === "delivery" ? root.cOk : root.cFaint; font.pixelSize: 11; textFormat: Text.PlainText }
+                            }
+                        }
+                    }
+                }
+
+                // Relay
+                Card {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 1
+                    implicitHeight: relayCol.implicitHeight + 32
+                    ColumnLayout {
+                        id: relayCol
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                        spacing: 8
+                        RowLayout {
+                            Label2 { text: "RELAY" }
+                            Item { Layout.fillWidth: true }
+                            LogosButton {
+                                text: root.relay.enabled ? "Stop relaying" : "Start relaying"
+                                enabled: !root.acting.setRelay
+                                onClicked: root.act("setRelay", [root.relay.enabled ? "false" : "true"],
+                                                    root.relay.enabled ? "Relay stopped" : "Relay started")
+                            }
+                        }
+                        Value {
+                            Layout.fillWidth: true
+                            text: root.relay.enabled
+                                  ? "Publishing every " + root.ordinal(root.relay.step) + " from drand to " + root.topic + "."
+                                  : "Off. When on, this node fetches rounds from drand over HTTPS, verifies them, and publishes them on " + root.topic + " for other Logos apps."
+                            color: root.relay.enabled ? root.cText : root.cSub; font.pixelSize: 13; wrapMode: Text.WordWrap
+                        }
+                        GridLayout {
+                            visible: !!root.relay.enabled || (root.relay.sent || 0) > 0
+                            columns: 2; columnSpacing: 14; rowSpacing: 4
+                            Label2 { text: "Sent" }               Value { text: String(root.relay.sent || 0) }
+                            Label2 { text: "Failed / skipped" }   Value { text: (root.relay.failed || 0) + " / " + (root.relay.skipped || 0) }
+                            Label2 { text: "In the last 10 min" } Value { text: (root.relay.sentInWindow || 0) + " of " + (root.relay.maxPerWindow || 0) + " allowed" }
+                            Label2 { text: "Last round sent" }     Value { text: root.relay.lastRound ? "#" + root.relay.lastRound : "-" }
+                            Label2 { text: "Next round" }          Value { text: root.relay.nextRound ? "#" + root.relay.nextRound : "-" }
+                        }
+                        Value { visible: !!root.relay.lastError; text: root.relay.lastError || ""; color: root.cBad; font.pixelSize: 12; Layout.fillWidth: true }
+                        RowLayout {
+                            spacing: 8
+                            Label2 { text: "Every" }
+                            Field { id: stepField; implicitWidth: 56; text: String(root.relay.step || 3); validator: IntValidator { bottom: 1; top: 1200 } }
+                            Label2 { text: "rounds, at most" }
+                            Field { id: capField; implicitWidth: 64; text: String(root.relay.maxPerWindow || 75); validator: IntValidator { bottom: 1; top: 100000 } }
+                            Label2 { text: "per 10 min" }
+                            LogosButton {
+                                text: "Save"
+                                enabled: !root.acting.setConfig
+                                onClicked: root.act("setConfig", [JSON.stringify({ step: parseInt(stepField.text), maxPerWindow: parseInt(capField.text) })], "Relay settings saved")
+                            }
+                        }
+                        Label2 {
+                            Layout.fillWidth: true; wrapMode: Text.WordWrap; color: root.cFaint
+                            text: "Under RLN a node may publish about 100 messages per 10 minutes, shared by all apps on it. Every 3rd round is about 67."
+                        }
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.leftMargin: 20; Layout.rightMargin: 20
+                spacing: 14
+
+                // Timelock helper
+                Card {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 1
+                    implicitHeight: tlCol.implicitHeight + 32
+                    ColumnLayout {
+                        id: tlCol
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                        spacing: 8
+                        Label2 { text: "TIMELOCK: WHICH ROUND OPENS WHEN" }
+                        Value {
+                            Layout.fillWidth: true; color: root.cSub; font.pixelSize: 12; wrapMode: Text.WordWrap
+                            text: "Data sealed to round N with tlock opens once round N is published - for everyone, and not before. Pick when it should open:"
+                        }
+                        property var answer: null
+                        RowLayout {
+                            spacing: 8
+                            Label2 { text: "In" }
+                            Field { id: minsField; implicitWidth: 70; text: "10"; validator: DoubleValidator { bottom: 0 } }
+                            Label2 { text: "minutes" }
+                            LogosButton {
+                                text: "Find round"
+                                onClicked: {
+                                    var t = Math.ceil(root.nowSecs + parseFloat(minsField.text || "0") * 60)
+                                    root.core("roundAt", [String(t)], function (raw) {
+                                        var o = root.parse(raw)
+                                        if (!o || o.ok === false) { root.toast(o && o.error ? o.error : "No answer from drand_core", true); return }
+                                        tlCol.answer = o
+                                    })
+                                }
+                            }
+                        }
+                        GridLayout {
+                            visible: !!tlCol.answer
+                            columns: 2; columnSpacing: 14; rowSpacing: 4
+                            Label2 { text: "Seal to round" }
+                            RowLayout {
+                                Value { text: tlCol.answer ? "#" + tlCol.answer.relayedRound : ""; font.family: root.mono; font.bold: true }
+                                LogosButton { text: "Copy"; onClicked: root.copy(String(tlCol.answer.relayedRound)) }
+                            }
+                            Label2 { text: "Opens" }
+                            Value { text: tlCol.answer ? root.stamp(tlCol.answer.relayedTime) + "  (" + root.until(tlCol.answer.relayedTime) + ")" : "" }
+                            Label2 { text: "Why this round" }
+                            Value {
+                                Layout.maximumWidth: 300; color: root.cSub; font.pixelSize: 12; wrapMode: Text.WordWrap
+                                text: tlCol.answer ? "Round #" + tlCol.answer.round + " is the first one then; relays publish every " + root.ordinal(tlCol.answer.step) + ", so this is the first one apps on Delivery will see." : ""
+                            }
+                        }
+                    }
+                }
+
+                // Verify tool
+                Card {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 1
+                    implicitHeight: vCol.implicitHeight + 32
+                    ColumnLayout {
+                        id: vCol
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                        spacing: 8
+                        property var result: null
+                        Label2 { text: "VERIFY A ROUND" }
+                        Field { id: vRound; Layout.fillWidth: true; placeholderText: "Round number"; validator: RegularExpressionValidator { regularExpression: /[0-9]{0,19}/ } }
+                        Field { id: vSig; Layout.fillWidth: true; placeholderText: "Signature (96 hex characters)"; font.family: root.mono }
+                        RowLayout {
+                            LogosButton {
+                                text: "Verify"
+                                enabled: vRound.text.length > 0 && vSig.text.length > 0
+                                onClicked: root.core("verify", [vRound.text.trim(), vSig.text.trim()], function (raw) {
+                                    var o = root.parse(raw)
+                                    if (!o) { root.toast("No answer from drand_core", true); return }
+                                    vCol.result = o
+                                })
+                            }
+                            LogosButton {
+                                text: "Use latest"
+                                enabled: !!root.latest
+                                onClicked: { vRound.text = String(root.latest.round); vSig.text = root.latest.sig }
+                            }
+                        }
+                        Value {
+                            visible: !!vCol.result
+                            Layout.fillWidth: true; font.pixelSize: 13; wrapMode: Text.WordWrap
+                            color: vCol.result && vCol.result.valid ? root.cOk : root.cBad
+                            text: !vCol.result ? "" : vCol.result.valid ? "✓ Valid quicknet round. Randomness " + root.short(vCol.result.randomness)
+                                                                       : "✗ " + (vCol.result.error || "Not valid")
+                        }
+                    }
+                }
+            }
+
+            // About + diagnostics
+            Card {
+                Layout.leftMargin: 20; Layout.rightMargin: 20
+                implicitHeight: aboutCol.implicitHeight + 32
+                ColumnLayout {
+                    id: aboutCol
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                    spacing: 6
+                    RowLayout {
+                        Label2 { text: "ABOUT" }
+                        Item { Layout.fillWidth: true }
+                        LogosButton {
+                            text: "Copy diagnostics"
+                            onClicked: root.copy(JSON.stringify({ view: "0.1.0", core: root.version, topic: root.topic, node: root.node,
+                                                                  counters: root.counters, relay: root.relay, latest: root.latest ? root.latest.round : null }, null, 1))
+                        }
+                    }
+                    Value {
+                        Layout.fillWidth: true; color: root.cSub; font.pixelSize: 12; wrapMode: Text.WordWrap
+                        text: "Rounds come from drand's quicknet (" + root.short(root.chain.hash) + "), signed by the League of Entropy's threshold key. "
+                              + "Every round is checked against quicknet's public key before it is shown, so a relay can't forge one. "
+                              + "Received " + (root.counters.received || 0) + ", verified " + (root.counters.verified || 0)
+                              + ", rejected " + (root.counters.rejected || 0) + ".  drand_core " + root.version + " · view 0.1.0"
+                    }
+                }
+            }
+
+            Item { Layout.preferredHeight: 16 }
+        }
+    }
+
+    // Toast
+    Rectangle {
+        visible: root.toastText !== ""
+        anchors.bottom: parent.bottom; anchors.horizontalCenter: parent.horizontalCenter; anchors.bottomMargin: 20
+        radius: 8; color: root.toastBad ? root.cBad : root.cRaised; border.color: root.cLine
+        implicitWidth: toastLabel.implicitWidth + 28; implicitHeight: toastLabel.implicitHeight + 16
+        Text { id: toastLabel; anchors.centerIn: parent; text: root.toastText; color: root.toastBad ? "white" : root.cText; font.pixelSize: 13; textFormat: Text.PlainText }
+    }
+}

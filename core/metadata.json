@@ -1,0 +1,31 @@
+{
+  "name": "drand_core",
+  "display_name": "drand Core",
+  "icon": "icon.png",
+  "version": "0.1.0",
+  "type": "core",
+  "interface": "universal",
+  "category": "network",
+  "description": "drand quicknet randomness on Logos Delivery: receives and BLS-verifies rounds on /drand/1/quicknet/json, and can relay them from the drand HTTP API. verify(round, sig) for other modules.",
+  "main": "drand_core_plugin",
+  "dependencies": [
+    "delivery_module"
+  ],
+  "nix": {
+    "packages": {
+      "build": [
+        "blst"
+      ],
+      "runtime": []
+    },
+    "external_libraries": [],
+    "cmake": {
+      "find_packages": [],
+      "extra_sources": [],
+      "extra_include_dirs": [
+        "src"
+      ],
+      "extra_link_libraries": []
+    }
+  }
+}

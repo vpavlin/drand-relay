@@ -1,0 +1,16 @@
+{
+  description = "drand_core: drand quicknet randomness on Logos Delivery (Basecamp core module)";
+
+  inputs = {
+    # Basecamp 0.3.x: builder 0.3.1 (release tag).
+    logos-module-builder.url = "github:logos-co/logos-module-builder/0.3.1";
+    delivery_module.url = "github:logos-co/logos-delivery-module/v0.3.0";
+  };
+
+  outputs = inputs@{ logos-module-builder, ... }:
+    logos-module-builder.lib.mkLogosModule {
+      src = ./.;
+      configFile = ./metadata.json;
+      flakeInputs = inputs;
+    };
+}

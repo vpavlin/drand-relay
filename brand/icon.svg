@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1f1d2b"/><stop offset="1" stop-color="#0f0e16"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="56" fill="url(#bg)"/>
+  <!-- a round's ring: 12 ticks, one lit = the round that opens -->
+  <g transform="translate(128 128)" stroke-linecap="round">
+    <circle r="86" fill="none" stroke="#2f2c40" stroke-width="10"/>
+    <path d="M 0 -86 A 86 86 0 0 1 74.5 -43" fill="none" stroke="#ff7a3d" stroke-width="10"/>
+    <!-- die face: five pips -->
+    <rect x="-46" y="-46" width="92" height="92" rx="20" fill="#ece9f6"/>
+    <circle cx="-22" cy="-22" r="9" fill="#1f1d2b"/>
+    <circle cx="22" cy="-22" r="9" fill="#1f1d2b"/>
+    <circle cx="0" cy="0" r="9" fill="#ff7a3d"/>
+    <circle cx="-22" cy="22" r="9" fill="#1f1d2b"/>
+    <circle cx="22" cy="22" r="9" fill="#1f1d2b"/>
+  </g>
+</svg>
