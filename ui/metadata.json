@@ -2,7 +2,7 @@
   "name": "drand",
   "display_name": "drand",
   "icon": "icon.png",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "ui_qml",
   "category": "network",
   "description": "drand public randomness and timelock rounds over Logos Delivery: latest verified round, relay switch, which round opens when, verify a round",

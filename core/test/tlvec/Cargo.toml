@@ -1,0 +1,8 @@
+[package]
+name = "tlvec"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tlock_age = { git = "https://github.com/thibmeu/tlock-rs", rev = "717a5d1", features = ["armor"] }
+hex = "0.4"

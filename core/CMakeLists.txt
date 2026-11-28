@@ -13,6 +13,7 @@ endif()
 find_package(Qt6 REQUIRED COMPONENTS Network)
 
 # BLS12-381 (blst), linked statically so the package needs no extra runtime library.
+find_package(OpenSSL REQUIRED)
 find_path(BLST_INCLUDE_DIR blst.h REQUIRED)
 find_library(BLST_LIBRARY NAMES libblst.a blst REQUIRED)
 
@@ -25,8 +26,9 @@ logos_module(
         src/drand_core_impl.h
         src/drand_core_impl.cpp
         src/drand_verify.hpp
+        src/tlock.hpp
         src/delivery_transport.hpp
         src/segment_compat.hpp
     INCLUDE_DIRS src ${BLST_INCLUDE_DIR}
-    LINK_LIBRARIES Qt6::Network ${BLST_LIBRARY}
+    LINK_LIBRARIES Qt6::Network OpenSSL::Crypto ${BLST_LIBRARY}
 )

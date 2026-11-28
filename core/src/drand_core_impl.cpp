@@ -6,6 +6,7 @@
 #include "logos_result.h"         // StdLogosResult
 #include "delivery_transport.hpp" // vendored from loam-basecamp core/include/loam (wire v1)
 #include "drand_verify.hpp"
+#include "tlock.hpp"
 
 #include <QByteArray>
 #include <QCryptographicHash>
@@ -33,11 +34,12 @@
 using json = nlohmann::json;
 using DT = loam::delivery::DeliveryTransport<LogosMap>;
 
-static const char* kVersion = "0.1.0";
+static const char* kVersion = "0.2.0";
 static const char* kTopic = "/drand/1/quicknet/json";
 static const int kWindowSecs = 600;
 static const size_t kKeepRounds = 600;
 static const size_t kRecentShown = 20;
+static const size_t kKeepSealed = 20;
 
 template <typename F>
 static auto guarded(const char* where, F fn)
@@ -76,6 +78,12 @@ static bool parseRound(const std::string& s, uint64_t& out)
 
 static std::string errJson(const std::string& msg) { return json{{"ok", false}, {"error", msg}}.dump(); }
 
+struct SealedRec {
+    std::string id, ciphertext;
+    uint64_t round = 0;
+    int64_t createdAt = 0;
+};
+
 struct RoundRec {
     std::string sig, randomness, source;
     int64_t at = 0;
@@ -111,6 +119,7 @@ struct DrandCorePrivate {
     std::string relayError;
     std::deque<int64_t> sentTimes;
     bool emitArmed = false;
+    std::vector<SealedRec> sealed;   // newest first, at most kKeepSealed
 
     explicit DrandCorePrivate(DrandCoreImpl* q_) : q(q_) {}
     ~DrandCorePrivate() { delete timer; delete nam; delete loop; }
@@ -131,6 +140,41 @@ struct DrandCorePrivate {
         const json j = json::parse(ss.str(), nullptr, false);
         applyConfig(j);
         if (j.is_object() && j.contains("relay") && j["relay"].is_boolean()) relay = j["relay"].get<bool>();
+    }
+
+    std::string sealedPath() const
+    {
+        const std::string dir = q->instancePersistencePath();
+        return dir.empty() ? std::string() : dir + "/sealed.json";
+    }
+
+    void loadSealed()
+    {
+        const std::string p = sealedPath();
+        if (p.empty()) return;
+        std::ifstream f(p);
+        if (!f) return;
+        std::stringstream ss; ss << f.rdbuf();
+        const json j = json::parse(ss.str(), nullptr, false);
+        if (!j.is_array()) return;
+        for (const auto& e : j) {
+            if (!e.is_object() || !e.contains("id") || !e.contains("ciphertext") || !e.contains("round")) continue;
+            if (!e["id"].is_string() || !e["ciphertext"].is_string() || !e["round"].is_number_unsigned()) continue;
+            SealedRec r{e["id"].get<std::string>(), e["ciphertext"].get<std::string>(), e["round"].get<uint64_t>(),
+                        e.contains("createdAt") && e["createdAt"].is_number() ? e["createdAt"].get<int64_t>() : 0};
+            sealed.push_back(r);
+        }
+    }
+
+    void saveSealed()
+    {
+        const std::string p = sealedPath();
+        if (p.empty()) return;
+        json j = json::array();
+        for (const auto& r : sealed) j.push_back({{"id", r.id}, {"ciphertext", r.ciphertext}, {"round", r.round}, {"createdAt", r.createdAt}});
+        const std::string tmp = p + ".tmp";
+        { std::ofstream f(tmp, std::ios::trunc); f << j.dump(); }
+        std::rename(tmp.c_str(), p.c_str());
     }
 
     void save()
@@ -200,12 +244,22 @@ struct DrandCorePrivate {
                        {"scheme", "bls-unchained-g1-rfc9380"}}},
             {"now", now}, {"currentRound", cur}, {"node", node}, {"latest", latest}, {"recent", recent},
             {"held", rounds.size()},
+            {"sealed", sealedJson()},
             {"counters", {{"received", received}, {"verified", verified}, {"rejected", rejected}, {"duplicates", duplicates}}},
             {"relay", {{"enabled", relay}, {"step", step}, {"maxPerWindow", maxPerWindow}, {"windowSecs", kWindowSecs},
                        {"sentInWindow", sentTimes.size()}, {"sent", relaySent}, {"failed", relayFailed},
                        {"skipped", relaySkipped}, {"lastRound", lastRelayed}, {"lastError", relayError},
                        {"sources", sources}, {"nextRound", nextDue(cur)}}},
         };
+    }
+
+    json sealedJson() const
+    {
+        json a = json::array();
+        for (const auto& r : sealed)
+            a.push_back({{"id", r.id}, {"round", r.round}, {"time", drand::timeOf(int64_t(r.round))},
+                         {"createdAt", r.createdAt}, {"ciphertext", r.ciphertext}, {"roundHeld", rounds.count(r.round) > 0}});
+        return a;
     }
 
     void pruneWindow(int64_t now)
@@ -458,6 +512,7 @@ void DrandCoreImpl::onContextReady()
     {
         std::lock_guard<std::recursive_mutex> lk(d->mtx);
         d->load();
+        d->loadSealed();
         if (const char* r = std::getenv("DRAND_RELAY")) d->relay = std::string(r) == "1" || std::string(r) == "true";
     }
     d->timer = new QTimer();
@@ -565,6 +620,55 @@ std::string DrandCoreImpl::roundAt(const std::string& unixSecs)
     return json{{"ok", true}, {"round", r}, {"time", drand::timeOf(r)}, {"step", step},
                 {"relayedRound", aligned}, {"relayedTime", drand::timeOf(aligned)},
                 {"now", now}, {"currentRound", drand::roundAt(now)}}.dump();
+}
+
+std::string DrandCoreImpl::seal(const std::string& text, const std::string& round)
+{
+    std::lock_guard<std::recursive_mutex> lk(d->mtx);
+    uint64_t r = 0;
+    if (!parseRound(round, r)) return errJson("round must be a positive whole number");
+    if (text.size() > 64 * 1024) return errJson("text is limited to 64 KiB here");
+    const auto res = tlock::seal(text, r, drand::kQuicknetPublicKey, drand::kQuicknetChain);
+    if (!res.ok) return errJson("seal failed: " + res.error);
+    const QByteArray idb = QCryptographicHash::hash(QByteArray::fromStdString(res.text), QCryptographicHash::Sha256).toHex().left(16);
+    SealedRec rec{idb.toStdString(), res.text, r, nowMs()};
+    d->sealed.insert(d->sealed.begin(), rec);
+    if (d->sealed.size() > kKeepSealed) d->sealed.resize(kKeepSealed);
+    d->saveSealed();
+    d->changed();
+    return json{{"ok", true}, {"id", rec.id}, {"ciphertext", res.text}, {"round", r},
+                {"time", drand::timeOf(int64_t(r))}}.dump();
+}
+
+std::string DrandCoreImpl::open(const std::string& ciphertext)
+{
+    std::lock_guard<std::recursive_mutex> lk(d->mtx);
+    const auto info = tlock::inspect(ciphertext);
+    if (!info.ok) return errJson(info.error);
+    if (info.chain != drand::kQuicknetChain)
+        return errJson("sealed to another drand chain (" + info.chain.substr(0, 12) + "...); only quicknet is supported");
+    const int64_t t = drand::timeOf(int64_t(info.round));
+    auto it = d->rounds.find(info.round);
+    if (it == d->rounds.end()) {
+        if (t > nowSecs())
+            return json{{"ok", false}, {"locked", true}, {"round", info.round}, {"time", t},
+                        {"error", "locked until round " + std::to_string(info.round)}}.dump();
+        d->fetchInto(info.round, "http");
+        return json{{"ok", false}, {"pending", true}, {"round", info.round}, {"time", t}}.dump();
+    }
+    const auto res = tlock::open(ciphertext, it->second.sig);
+    if (!res.ok) return errJson("open failed: " + res.error);
+    return json{{"ok", true}, {"plaintext", res.text}, {"round", info.round}, {"time", t}}.dump();
+}
+
+std::string DrandCoreImpl::forgetSealed(const std::string& id)
+{
+    std::lock_guard<std::recursive_mutex> lk(d->mtx);
+    if (id.empty()) d->sealed.clear();
+    else d->sealed.erase(std::remove_if(d->sealed.begin(), d->sealed.end(), [&](const SealedRec& r) { return r.id == id; }), d->sealed.end());
+    d->saveSealed();
+    d->changed();
+    return d->state().dump();
 }
 
 std::string DrandCoreImpl::fetchLatest()

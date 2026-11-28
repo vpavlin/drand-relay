@@ -64,6 +64,19 @@ public:
     // the relay publishes (a multiple of its step): the round to seal to for "open at that time".
     std::string roundAt(const std::string& unixSecs);
 
+    // Timelock (tlock, compatible with drand's tle / tlock-rs / tlock-js): seal text to a round.
+    // Returns {"ok":true,"id","ciphertext":<armored age file>,"round","time"}; the item is also kept
+    // in snapshot().sealed (without the text) so a view can show it and open it later.
+    std::string seal(const std::string& text, const std::string& round);
+
+    // Open a tlock ciphertext (armored or binary age). {"ok":true,"plaintext","round"} once the
+    // round is out; {"ok":false,"locked":true,"round","time"} before; {"ok":false,"pending":true}
+    // while the round's signature is being fetched (call again).
+    std::string open(const std::string& ciphertext);
+
+    // Drop a sealed item from the list (id from seal / snapshot().sealed). "" clears the list.
+    std::string forgetSealed(const std::string& id);
+
     // Fetch the latest round over HTTP now (it is verified like any other).
     std::string fetchLatest();
 

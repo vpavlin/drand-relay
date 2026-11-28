@@ -2,11 +2,11 @@
   "name": "drand_core",
   "display_name": "drand Core",
   "icon": "icon.png",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "core",
   "interface": "universal",
   "category": "network",
-  "description": "drand quicknet randomness on Logos Delivery: receives and BLS-verifies rounds on /drand/1/quicknet/json, and can relay them from the drand HTTP API. verify(round, sig) for other modules.",
+  "description": "drand quicknet randomness and timelock encryption on Logos Delivery: receives and BLS-verifies rounds on /drand/1/quicknet/json, can relay them, verify(round, sig), and seal/open tlock ciphertexts (compatible with drand tle).",
   "main": "drand_core_plugin",
   "dependencies": [
     "delivery_module"
@@ -14,7 +14,8 @@
   "nix": {
     "packages": {
       "build": [
-        "blst"
+        "blst",
+        "openssl"
       ],
       "runtime": []
     },

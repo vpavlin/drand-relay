@@ -78,6 +78,10 @@ Item {
     property var relay: ({})
     property var counters: ({})
     property var chain: ({})
+    property var sealed: []
+    // Plaintexts of sealed items that have opened, by id (the core never puts them in its state).
+    property var openedById: ({})
+    property var openingById: ({})
     property string version: ""
     property string topic: ""
     property int held: 0
@@ -100,6 +104,8 @@ Item {
         root.keep("relay", o.relay || {})
         root.keep("counters", o.counters || {})
         root.keep("chain", o.chain || {})
+        root.keep("sealed", o.sealed || [])
+        root.openDue()
         root.version = o.version || ""
         root.topic = o.topic || ""
         root.held = o.held || 0
@@ -158,6 +164,51 @@ Item {
             try { logos.onModuleEvent(root.coreName, "stateChanged") } catch (e) {}
         }
         root.refresh()
+    }
+
+    // ── timelock
+    function sealNow(text, minutes, onDone) {
+        if (root.acting.seal) return
+        var a = Object.assign({}, root.acting); a.seal = true; root.acting = a
+        var done = function (msg, bad) { var b = Object.assign({}, root.acting); delete b.seal; root.acting = b; root.toast(msg, bad) }
+        var t = Math.ceil(root.nowSecs + Math.max(0, minutes) * 60)
+        root.core("roundAt", [String(t)], function (raw) {
+            var o = root.parse(raw)
+            if (!o || o.ok === false) { done(o && o.error ? o.error : "No answer - is drand_core 0.2 installed?", true); return }
+            root.core("seal", [text, String(o.relayedRound)], function (raw2) {
+                var s = root.parse(raw2)
+                if (!s || s.ok === false) { done(s && s.error ? s.error : "Seal failed - is drand_core 0.2 installed?", true); return }
+                done("Sealed to round #" + s.round + ", opens " + root.until(s.time), false)
+                if (onDone) onDone()
+                root.refresh()
+            })
+        })
+    }
+    function openCipher(text, cb) {
+        root.core("open", [text], function (raw) {
+            var o = root.parse(raw)
+            if (!o) { root.toast("No answer - is drand_core 0.2 installed?", true); return }
+            cb(o)
+            // The round is being fetched: ask again in a moment.
+            if (o.pending) { retryOpen.cb = cb; retryOpen.text = text; retryOpen.restart() }
+        })
+    }
+    Timer { id: retryOpen; interval: 2500; property var cb; property string text; onTriggered: root.openCipher(text, cb) }
+    // Open every sealed item whose round is out (one request per item at a time).
+    function openDue() {
+        for (var i = 0; i < root.sealed.length; i++) {
+            var it = root.sealed[i]
+            if (root.openedById[it.id] !== undefined || root.openingById[it.id] || it.time > root.nowSecs) continue
+            var g = Object.assign({}, root.openingById); g[it.id] = true; root.openingById = g
+            root.openOne(it.id, it.ciphertext)
+        }
+    }
+    function openOne(id, ct) {
+        root.core("open", [ct], function (raw) {
+            var o = root.parse(raw)
+            var g2 = Object.assign({}, root.openingById); delete g2[id]; root.openingById = g2
+            if (o && o.ok) { var m = Object.assign({}, root.openedById); m[id] = o.plaintext; root.openedById = m }
+        })
     }
 
     // ── helpers
@@ -392,61 +443,173 @@ Item {
                 }
             }
 
+            // ── Timelock demo: seal a message to a future round, watch it open
             RowLayout {
                 Layout.leftMargin: 20; Layout.rightMargin: 20
                 spacing: 14
 
-                // Timelock helper
                 Card {
                     Layout.alignment: Qt.AlignTop
                     Layout.preferredWidth: 1
-                    implicitHeight: tlCol.implicitHeight + 32
+                    implicitHeight: sealCol.implicitHeight + 32
                     ColumnLayout {
-                        id: tlCol
+                        id: sealCol
                         anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
                         spacing: 8
-                        Label2 { text: "TIMELOCK: WHICH ROUND OPENS WHEN" }
+                        Label2 { text: "TIMELOCK: SEAL A MESSAGE" }
                         Value {
                             Layout.fillWidth: true; color: root.cSub; font.pixelSize: 12; wrapMode: Text.WordWrap
-                            text: "Data sealed to round N with tlock opens once round N is published - for everyone, and not before. Pick when it should open:"
+                            text: "Sealed to a future round, the message opens when that round is published - for anyone holding it, and for nobody before, not even you."
                         }
-                        property var answer: null
-                        RowLayout {
-                            spacing: 8
-                            Label2 { text: "In" }
-                            Field { id: minsField; implicitWidth: 70; text: "10"; validator: DoubleValidator { bottom: 0 } }
-                            Label2 { text: "minutes" }
-                            Btn {
-                                Layout.preferredWidth: 110
-                                text: "Find round"
-                                onClicked: {
-                                    var t = Math.ceil(root.nowSecs + parseFloat(minsField.text || "0") * 60)
-                                    root.core("roundAt", [String(t)], function (raw) {
-                                        var o = root.parse(raw)
-                                        if (!o || o.ok === false) { root.toast(o && o.error ? o.error : "No answer from drand_core", true); return }
-                                        tlCol.answer = o
-                                    })
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 84
+                            color: root.cRaised; radius: 6; border.color: sealText.activeFocus ? root.cAccent : root.cLine
+                            ScrollView {
+                                anchors.fill: parent; anchors.margins: 6
+                                TextArea {
+                                    id: sealText
+                                    color: root.cText; font.pixelSize: 13; wrapMode: TextEdit.Wrap; selectByMouse: true
+                                    placeholderText: "A message for the future…"; placeholderTextColor: root.cFaint
+                                    background: null
                                 }
                             }
                         }
-                        GridLayout {
-                            visible: !!tlCol.answer
-                            columns: 2; columnSpacing: 14; rowSpacing: 4
-                            Label2 { text: "Seal to round" }
-                            RowLayout {
-                                Value { text: tlCol.answer ? "#" + tlCol.answer.relayedRound : ""; font.family: root.mono; font.bold: true }
-                                Btn { Layout.preferredWidth: 72; text: "Copy"; onClicked: root.copy(String(tlCol.answer.relayedRound)) }
+                        RowLayout {
+                            spacing: 6
+                            Label2 { text: "Opens in" }
+                            Field { id: sealMins; implicitWidth: 56; text: "1"; validator: DoubleValidator { bottom: 0 } }
+                            Label2 { text: "min" }
+                            Item { Layout.fillWidth: true }
+                            Btn {
+                                Layout.preferredWidth: 90
+                                text: root.acting.seal ? "Sealing…" : "Seal"
+                                enabled: sealText.text.length > 0 && !root.acting.seal
+                                onClicked: root.sealNow(sealText.text, parseFloat(sealMins.text || "0"), function () { sealText.text = "" })
                             }
-                            Label2 { text: "Opens" }
-                            Value { text: tlCol.answer ? root.stamp(tlCol.answer.relayedTime) + "  (" + root.until(tlCol.answer.relayedTime) + ")" : "" }
-                            Label2 { text: "Why this round" }
-                            Value {
-                                Layout.maximumWidth: 300; color: root.cSub; font.pixelSize: 12; wrapMode: Text.WordWrap
-                                text: tlCol.answer ? "Round #" + tlCol.answer.round + " is the first one then; relays publish every " + root.ordinal(tlCol.answer.step) + ", so this is the first one apps on Delivery will see." : ""
+                        }
+                        Label2 {
+                            Layout.fillWidth: true; wrapMode: Text.WordWrap; color: root.cFaint
+                            text: "Uses drand's tlock format (an age file): drand's tle tool, tlock-rs and tlock-js open it too."
+                        }
+                    }
+                }
+
+                Card {
+                    Layout.alignment: Qt.AlignTop
+                    Layout.preferredWidth: 1
+                    implicitHeight: openCol.implicitHeight + 32
+                    ColumnLayout {
+                        id: openCol
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                        spacing: 8
+                        property var result: null
+                        Label2 { text: "OPEN A TLOCK CIPHERTEXT" }
+                        Rectangle {
+                            Layout.fillWidth: true; Layout.preferredHeight: 112
+                            color: root.cRaised; radius: 6; border.color: openText.activeFocus ? root.cAccent : root.cLine
+                            ScrollView {
+                                anchors.fill: parent; anchors.margins: 6
+                                TextArea {
+                                    id: openText
+                                    color: root.cText; font.pixelSize: 11; font.family: root.mono; wrapMode: TextEdit.WrapAnywhere; selectByMouse: true
+                                    placeholderText: "-----BEGIN AGE ENCRYPTED FILE-----\n…"; placeholderTextColor: root.cFaint
+                                    background: null
+                                }
+                            }
+                        }
+                        RowLayout {
+                            Btn {
+                                text: "Open"
+                                enabled: openText.text.length > 0
+                                onClicked: root.openCipher(openText.text, function (o) { openCol.result = o })
+                            }
+                            Btn {
+                                Layout.preferredWidth: 80
+                                text: "Clear"
+                                onClicked: { openText.text = ""; openCol.result = null }
+                            }
+                        }
+                        Value {
+                            visible: !!openCol.result
+                            Layout.fillWidth: true; font.pixelSize: 13; wrapMode: Text.Wrap
+                            color: !openCol.result ? root.cText : openCol.result.ok ? root.cText : openCol.result.locked ? root.cWarn : root.cBad
+                            text: !openCol.result ? ""
+                                  : openCol.result.ok ? openCol.result.plaintext
+                                  : openCol.result.locked ? "🔒 Locked until round #" + openCol.result.round + ": " + root.stamp(openCol.result.time) + " (" + root.until(openCol.result.time) + ")"
+                                  : openCol.result.pending ? "Fetching round #" + openCol.result.round + "…"
+                                  : (openCol.result.error || "Could not open it")
+                        }
+                    }
+                }
+            }
+
+            // Sealed messages, newest first; each opens by itself when its round is out.
+            Card {
+                Layout.leftMargin: 20; Layout.rightMargin: 20
+                visible: root.sealed.length > 0
+                implicitHeight: sealedCol.implicitHeight + 32
+                ColumnLayout {
+                    id: sealedCol
+                    anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
+                    spacing: 10
+                    RowLayout {
+                        Label2 { text: "SEALED MESSAGES (" + root.sealed.length + ")" }
+                        Item { Layout.fillWidth: true }
+                        Btn { Layout.preferredWidth: 90; text: "Forget all"; onClicked: root.act("forgetSealed", [""], "Sealed messages forgotten") }
+                    }
+                    Repeater {
+                        model: root.sealed
+                        delegate: Rectangle {
+                            id: sealedItem
+                            required property var modelData
+                            Layout.fillWidth: true
+                            radius: 8; color: root.cRaised; border.color: root.cLine
+                            implicitHeight: itemCol.implicitHeight + 20
+                            readonly property bool due: modelData.time <= root.nowSecs
+                            readonly property var plain: root.openedById[modelData.id]
+                            readonly property bool isOpen: plain !== undefined
+                            ColumnLayout {
+                                id: itemCol
+                                anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 10
+                                spacing: 6
+                                RowLayout {
+                                    spacing: 10
+                                    Text { text: sealedItem.isOpen ? "🔓" : "🔒"; font.pixelSize: 16; textFormat: Text.PlainText }
+                                    Text {
+                                        text: "Round #" + sealedItem.modelData.round; color: root.cText; font.family: root.mono; font.pixelSize: 13; textFormat: Text.PlainText
+                                    }
+                                    Text {
+                                        Layout.fillWidth: true
+                                        text: sealedItem.isOpen ? "opened · round published " + root.ago(sealedItem.modelData.time)
+                                              : sealedItem.due ? "round published - opening…"
+                                              : "opens " + root.until(sealedItem.modelData.time) + " (" + root.stamp(sealedItem.modelData.time) + ")"
+                                        color: sealedItem.isOpen ? root.cOk : sealedItem.due ? root.cWarn : root.cSub
+                                        font.pixelSize: 12; textFormat: Text.PlainText; elide: Text.ElideRight
+                                    }
+                                    Btn { Layout.preferredWidth: 120; text: "Copy ciphertext"; onClicked: root.copy(sealedItem.modelData.ciphertext) }
+                                    Btn { Layout.preferredWidth: 72; text: "Forget"; onClicked: root.act("forgetSealed", [sealedItem.modelData.id], "") }
+                                }
+                                Value {
+                                    Layout.fillWidth: true
+                                    visible: sealedItem.isOpen
+                                    text: sealedItem.isOpen ? sealedItem.plain : ""
+                                    wrapMode: Text.Wrap
+                                }
+                                Value {
+                                    Layout.fillWidth: true
+                                    visible: !sealedItem.isOpen
+                                    text: sealedItem.modelData.ciphertext.split("\n").slice(1, 3).join("") + "…"
+                                    color: root.cFaint; font.family: root.mono; font.pixelSize: 11; elide: Text.ElideRight; wrapMode: Text.NoWrap
+                                }
                             }
                         }
                     }
                 }
+            }
+
+            RowLayout {
+                Layout.leftMargin: 20; Layout.rightMargin: 20
+                spacing: 14
 
                 // Verify tool
                 Card {
@@ -503,7 +666,7 @@ Item {
                         Btn {
                             Layout.preferredWidth: 150
                             text: "Copy diagnostics"
-                            onClicked: root.copy(JSON.stringify({ view: "0.1.0", core: root.version, topic: root.topic, node: root.node,
+                            onClicked: root.copy(JSON.stringify({ view: "0.2.0", core: root.version, topic: root.topic, node: root.node,
                                                                   counters: root.counters, relay: root.relay, latest: root.latest ? root.latest.round : null }, null, 1))
                         }
                     }
@@ -512,7 +675,7 @@ Item {
                         text: "Rounds come from drand's quicknet (" + root.shortHex(root.chain.hash) + "), signed by the League of Entropy's threshold key. "
                               + "Every round is checked against quicknet's public key before it is shown, so a relay can't forge one. "
                               + "Received " + (root.counters.received || 0) + ", verified " + (root.counters.verified || 0)
-                              + ", rejected " + (root.counters.rejected || 0) + ".  drand_core " + root.version + " · view 0.1.0"
+                              + ", rejected " + (root.counters.rejected || 0) + ".  drand_core " + root.version + " · view 0.2.0"
                     }
                 }
             }

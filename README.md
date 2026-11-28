@@ -11,10 +11,15 @@ module you can run in the app or headless.
   via [blst](https://github.com/supranational/blst)), and keeps the recent ones. Switch on the
   **relay** and it also fetches rounds from the drand HTTP API and publishes them on that topic for
   everyone else. Other modules call `verify(round, sig)`, `getRound(round)`, `roundAt(time)`.
+  It also does **timelock encryption**: `seal(text, round)` / `open(ciphertext)` in drand's own
+  **tlock** format, so `tle`, tlock-rs and tlock-js open what it seals, and the other way round.
 - **`drand`** — a small Basecamp view: the latest verified round, recent rounds, the relay switch,
-  a timelock helper ("which round opens in 15 minutes?") and a verify tool.
+  a **timelock demo** (write a message, seal it to a round a minute from now, watch it open by
+  itself), a box to open any tlock ciphertext, and a verify tool.
 
 ![The drand view](docs/view.png)
+
+![Timelock demo: a sealed message opened by itself when its round came out; a sealed bid is still locked](docs/timelock.png)
 
 ## Why
 
@@ -85,11 +90,40 @@ Declare `drand_core` in your module's `dependencies` and call it. Every method r
 | `setRelay("true"/"false")` | Relay on/off (persisted) |
 | `setConfig(json)` | `{"step":3, "maxPerWindow":75, "sources":["https://api.drand.sh", …]}` (persisted) |
 | `start(cfgJson)` | Start (or adopt) the Delivery node; done automatically a second after load |
+| `seal(text, round)` | tlock-encrypt `text` to `round`: `{"ok":true,"id","ciphertext":<armored age file>,"round","time"}`. Also listed in `snapshot().sealed` (without the text) |
+| `open(ciphertext)` | `{"ok":true,"plaintext"}` once the round is out; `{"ok":false,"locked":true,"round","time"}` before; `{"ok":false,"pending":true}` while the round's signature is fetched (call again) |
+| `forgetSealed(id)` | Drop a sealed item (`""` = all) |
 | `fetchLatest()` | Fetch the newest round over HTTP now |
 
 Events: `roundReceived(json)` for every new verified round, `stateChanged(json)` with the snapshot.
 
 From a QML view: `logos.callModuleAsync("drand_core", "verify", [round, sig], cb)`.
+
+## Timelock encryption (tlock)
+
+`drand_core` implements drand's [tlock](https://github.com/drand/tlock) scheme in C++
+([`core/src/tlock.hpp`](core/src/tlock.hpp), on blst and OpenSSL):
+
+- **Seal:** a random 16-byte key is encrypted to the *identity* `sha256(round)` with Boneh–Franklin
+  identity-based encryption under quicknet's public key; the message is encrypted with that key.
+  The output is an [age](https://age-encryption.org) v1 file with a `-> tlock <round> <chain hash>`
+  recipient stanza, ASCII-armored.
+- **Open:** round *N*'s signature *is* the private key for identity `sha256(N)`. Once the round is
+  published anyone can open the file; before that, nobody can — including whoever sealed it.
+
+The format is the one drand's `tle` CLI, [tlock-rs](https://github.com/thibmeu/tlock-rs) and
+[tlock-js](https://github.com/drand/tlock-js) use. `core/test/tlock_test.cpp` checks both directions
+against tlock-rs: a file sealed by tlock-rs opens here, and files sealed here (empty, short, and
+>64 KiB, which spans two payload chunks) open in tlock-rs. Try it with `tle`:
+
+```sh
+# seal in the drand view, "Copy ciphertext", save as msg.age, then after the round:
+tle -d -n quicknet msg.age      # or the other way: tle -e -D 1m ... and paste into "Open"
+```
+
+Use it for commit–reveal (seal the move, reveal happens by itself), sealed-bid auctions, hidden
+votes until a deadline, or a message to the future. Sealed items in the demo are kept in the
+module's data folder (`sealed.json`, at most 20); the ciphertext is not secret once its round is out.
 
 ## Running a relay
 
@@ -141,7 +175,8 @@ CI ([`.github/workflows/build.yml`](.github/workflows/build.yml)) builds Linux x
 macOS Apple Silicon; releases carry one merged package per module with all three. See
 [RELEASING.md](RELEASING.md).
 
-Tests: `core/test/verify_test.cpp` checks BLS verification against a real quicknet round.
+Tests: `core/test/verify_test.cpp` checks BLS verification against a real quicknet round;
+`core/test/tlock_test.cpp` checks tlock interop with tlock-rs (see `core/test/README.md`).
 `ui/harness/` renders the view offscreen against a running `drand_core`.
 
 `core/src/delivery_transport.hpp` and `segment_compat.hpp` are vendored from
