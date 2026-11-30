@@ -9,8 +9,7 @@
   "description": "drand quicknet randomness and timelock encryption on Logos Delivery: receives and BLS-verifies rounds on /drand/1/quicknet/json, can relay them, verify(round, sig), and seal/open tlock ciphertexts (compatible with drand tle).",
   "main": "drand_core_plugin",
   "dependencies": [
-    "delivery_module",
-    "rln_module"
+    "delivery_module"
   ],
   "nix": {
     "packages": {
@@ -28,5 +27,8 @@
       ],
       "extra_link_libraries": []
     }
-  }
+  },
+  "optional_dependencies": [
+    "rln_module"
+  ]
 }
