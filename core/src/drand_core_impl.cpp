@@ -101,6 +101,9 @@ struct DrandCorePrivate {
     std::vector<logos::LpSubscription> rawSubs;
     bool started = false;
     std::string nodeError, nodeWarning;
+    std::string rlnCfg;                         // the RLN-on node config ("" = never RLN)
+    std::string rlnMode = "off";               // status().node.rln
+    std::unique_ptr<logos::LpClient> rlnClient; // rln_module: is there an active membership (createNode)
 
     std::map<uint64_t, RoundRec> rounds;   // verified rounds we hold, newest last
     std::set<uint64_t> fetching;           // HTTP fetches in flight
@@ -230,6 +233,7 @@ struct DrandCorePrivate {
                      {"status", transport ? transport->status() : std::string("not started")},
                      {"rx", transport ? transport->rx() : 0}, {"tx", transport ? transport->tx() : 0}};
         if (!nodeError.empty()) node["error"] = nodeError;
+        node["rln"] = rlnMode;
         if (!nodeWarning.empty()) node["warning"] = nodeWarning;
         json recent = json::array();
         size_t n = 0;
@@ -403,10 +407,32 @@ struct DrandCorePrivate {
         if (started) return;
         started = true;
         DT::Ops ops;
+        // The node config is picked when the node is made: RLN on when rln_module already holds an
+        // active membership in the logos.test relay registry, RLN off otherwise (as loam_core 0.8.0).
         ops.createNode = [this](const std::string& cfg, DT::Cb cb) {
-            q->modules().delivery_module.createNodeAsync(cfg, [this, cb](StdLogosResult r) {
-                onLoop([this, cb, r] { std::lock_guard<std::recursive_mutex> lk(mtx); cb(r.success, r.error); changed(); });
-            });
+            auto create = [this, cb](const std::string& c) {
+                q->modules().delivery_module.createNodeAsync(c, [this, cb](StdLogosResult r) {
+                    onLoop([this, cb, r] { std::lock_guard<std::recursive_mutex> lk(mtx); cb(r.success, r.error); changed(); });
+                });
+            };
+            if (rlnCfg.empty()) { create(cfg); return; }
+            if (!rlnClient) rlnClient = std::make_unique<logos::LpClient>("rln_module", "drand_core");
+            const std::string on = rlnCfg;
+            rlnClient->invokeAsync("get_memberships", json::array({"logos:testnet:e72240617cdefc92c4f7ec302bbc0127e74ea426ec5680fcea4ba3058071c834"}),
+                [this, create, cfg, on](json r) {
+                    for (int i = 0; i < 3 && r.is_string(); i++) r = json::parse(r.get<std::string>(), nullptr, false);
+                    if (r.is_object() && !r.contains("memberships") && r.contains("value")) r = r["value"];
+                    bool active = false;
+                    if (r.is_object() && r.contains("memberships") && r["memberships"].is_array())
+                        for (const auto& m : r["memberships"])
+                            if (m.is_object() && m.value("state", std::string()) == "active") active = true;
+                    onLoop([this, create, cfg, on, active] {
+                        std::lock_guard<std::recursive_mutex> lk(mtx);
+                        rlnMode = active ? "on" : "off: no active RLN membership yet";
+                        std::fprintf(stderr, "drand_core: RLN %s\n", active ? "on" : "off (no active membership)");
+                        create(active ? on : cfg);
+                    });
+                }, 8000);
         };
         ops.start = [this](DT::Cb cb) {
             q->modules().delivery_module.startAsync([this, cb](StdLogosResult r) {
@@ -475,10 +501,22 @@ struct DrandCorePrivate {
             const json e = json::parse(env, nullptr, false);
             if (e.is_object()) for (auto it = e.begin(); it != e.end(); ++it) app[it.key()] = it.value();
         }
-        const bool rln = app.contains("rln") && app["rln"].is_boolean() && app["rln"].get<bool>();
+        // RLN: "rln": false = always off; otherwise on only with an active membership (createNode).
+        // Mix off unless asked: the logos.test preset's Mix RLN plugin needs the LEZ chain to START.
+        const bool rlnOff = app.contains("rln") && app["rln"].is_boolean() && !app["rln"].get<bool>();
         app.erase("rln");
-        cfg.rln = rln;
-        cfg.nodeConfigJson = loam::delivery::nodeConfig<LogosMap>(app, rln).dump();
+        cfg.rln = false;
+        cfg.nodeConfigJson = loam::delivery::nodeConfig<LogosMap>(app, false).dump();
+        rlnMode = rlnOff ? "off (rln:false)" : "checking";
+        const bool logosTest = !app.contains("preset") || (app["preset"].is_string() && app["preset"].get<std::string>() == "logos.test");
+        if (!rlnOff && logosTest) {
+            json r = app;
+            if (!r.contains("mix")) r["mix"] = false;
+            rlnCfg = loam::delivery::nodeConfig<LogosMap>(r, true).dump();
+        } else if (!rlnOff) {
+            rlnMode = "set by the preset";
+            cfg.nodeConfigJson = loam::delivery::nodeConfig<LogosMap>(app, true).dump();
+        }
         cfg.onlyJoinedTopics = true;
 
         transport = std::make_unique<DT>(ops, cfg);
