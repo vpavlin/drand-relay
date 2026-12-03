@@ -91,8 +91,9 @@ Declare `drand_core` in your module's `dependencies` and call it. Every method r
 | `setConfig(json)` | `{"step":3, "maxPerWindow":75, "sources":["https://api.drand.sh", …]}` (persisted) |
 | `start(cfgJson)` | Start (or adopt) the Delivery node; done automatically a second after load |
 | `seal(text, round)` | tlock-encrypt `text` to `round`: `{"ok":true,"id","ciphertext":<armored age file>,"round","time"}`. Also listed in `snapshot().sealed` (without the text) |
+| `sealMine(text, round)` | The same, marked `mine: true` in `snapshot().sealed`: what the user sealed in the drand view, listed apart from other modules' seals |
 | `open(ciphertext)` | `{"ok":true,"plaintext"}` once the round is out; `{"ok":false,"locked":true,"round","time"}` before; `{"ok":false,"pending":true}` while the round's signature is fetched (call again) |
-| `forgetSealed(id)` | Drop a sealed item (`""` = all) |
+| `forgetSealed(id)` | Drop a sealed item (`""` = all, `"mine"` / `"others"` = only the user's own / only other modules') |
 | `fetchLatest()` | Fetch the newest round over HTTP now |
 
 Events: `roundReceived(json)` for every new verified round, `stateChanged(json)` with the snapshot.

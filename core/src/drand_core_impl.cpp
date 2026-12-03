@@ -82,6 +82,7 @@ struct SealedRec {
     std::string id, ciphertext;
     uint64_t round = 0;
     int64_t createdAt = 0;
+    bool mine = false;   // sealed from the drand view (sealMine), not by another module
 };
 
 struct RoundRec {
@@ -164,7 +165,8 @@ struct DrandCorePrivate {
             if (!e.is_object() || !e.contains("id") || !e.contains("ciphertext") || !e.contains("round")) continue;
             if (!e["id"].is_string() || !e["ciphertext"].is_string() || !e["round"].is_number_unsigned()) continue;
             SealedRec r{e["id"].get<std::string>(), e["ciphertext"].get<std::string>(), e["round"].get<uint64_t>(),
-                        e.contains("createdAt") && e["createdAt"].is_number() ? e["createdAt"].get<int64_t>() : 0};
+                        e.contains("createdAt") && e["createdAt"].is_number() ? e["createdAt"].get<int64_t>() : 0,
+                        e.contains("mine") && e["mine"].is_boolean() && e["mine"].get<bool>()};
             sealed.push_back(r);
         }
     }
@@ -174,7 +176,7 @@ struct DrandCorePrivate {
         const std::string p = sealedPath();
         if (p.empty()) return;
         json j = json::array();
-        for (const auto& r : sealed) j.push_back({{"id", r.id}, {"ciphertext", r.ciphertext}, {"round", r.round}, {"createdAt", r.createdAt}});
+        for (const auto& r : sealed) j.push_back({{"id", r.id}, {"ciphertext", r.ciphertext}, {"round", r.round}, {"createdAt", r.createdAt}, {"mine", r.mine}});
         const std::string tmp = p + ".tmp";
         { std::ofstream f(tmp, std::ios::trunc); f << j.dump(); }
         std::rename(tmp.c_str(), p.c_str());
@@ -262,7 +264,8 @@ struct DrandCorePrivate {
         json a = json::array();
         for (const auto& r : sealed)
             a.push_back({{"id", r.id}, {"round", r.round}, {"time", drand::timeOf(int64_t(r.round))},
-                         {"createdAt", r.createdAt}, {"ciphertext", r.ciphertext}, {"roundHeld", rounds.count(r.round) > 0}});
+                         {"createdAt", r.createdAt}, {"ciphertext", r.ciphertext}, {"roundHeld", rounds.count(r.round) > 0},
+                         {"mine", r.mine}});
         return a;
     }
 
@@ -660,7 +663,7 @@ std::string DrandCoreImpl::roundAt(const std::string& unixSecs)
                 {"now", now}, {"currentRound", drand::roundAt(now)}}.dump();
 }
 
-std::string DrandCoreImpl::seal(const std::string& text, const std::string& round)
+static std::string sealInto(DrandCorePrivate* d, const std::string& text, const std::string& round, bool mine)
 {
     std::lock_guard<std::recursive_mutex> lk(d->mtx);
     uint64_t r = 0;
@@ -669,14 +672,21 @@ std::string DrandCoreImpl::seal(const std::string& text, const std::string& roun
     const auto res = tlock::seal(text, r, drand::kQuicknetPublicKey, drand::kQuicknetChain);
     if (!res.ok) return errJson("seal failed: " + res.error);
     const QByteArray idb = QCryptographicHash::hash(QByteArray::fromStdString(res.text), QCryptographicHash::Sha256).toHex().left(16);
-    SealedRec rec{idb.toStdString(), res.text, r, nowMs()};
+    SealedRec rec{idb.toStdString(), res.text, r, nowMs(), mine};
     d->sealed.insert(d->sealed.begin(), rec);
-    if (d->sealed.size() > kKeepSealed) d->sealed.resize(kKeepSealed);
+    // Keep at most kKeepSealed of each kind, so other modules' seals never push out the user's own.
+    size_t kept = 0;
+    d->sealed.erase(std::remove_if(d->sealed.begin(), d->sealed.end(), [&](const SealedRec& x) {
+        return x.mine == mine && ++kept > kKeepSealed; }), d->sealed.end());
     d->saveSealed();
     d->changed();
     return json{{"ok", true}, {"id", rec.id}, {"ciphertext", res.text}, {"round", r},
                 {"time", drand::timeOf(int64_t(r))}}.dump();
 }
+
+std::string DrandCoreImpl::seal(const std::string& text, const std::string& round) { return sealInto(d, text, round, false); }
+
+std::string DrandCoreImpl::sealMine(const std::string& text, const std::string& round) { return sealInto(d, text, round, true); }
 
 std::string DrandCoreImpl::open(const std::string& ciphertext)
 {
@@ -703,7 +713,10 @@ std::string DrandCoreImpl::forgetSealed(const std::string& id)
 {
     std::lock_guard<std::recursive_mutex> lk(d->mtx);
     if (id.empty()) d->sealed.clear();
-    else d->sealed.erase(std::remove_if(d->sealed.begin(), d->sealed.end(), [&](const SealedRec& r) { return r.id == id; }), d->sealed.end());
+    else if (id == "mine" || id == "others") {
+        const bool m = id == "mine";
+        d->sealed.erase(std::remove_if(d->sealed.begin(), d->sealed.end(), [&](const SealedRec& r) { return r.mine == m; }), d->sealed.end());
+    } else d->sealed.erase(std::remove_if(d->sealed.begin(), d->sealed.end(), [&](const SealedRec& r) { return r.id == id; }), d->sealed.end());
     d->saveSealed();
     d->changed();
     return d->state().dump();

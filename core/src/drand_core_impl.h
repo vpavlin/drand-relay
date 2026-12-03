@@ -68,13 +68,17 @@ public:
     // Returns {"ok":true,"id","ciphertext":<armored age file>,"round","time"}; the item is also kept
     // in snapshot().sealed (without the text) so a view can show it and open it later.
     std::string seal(const std::string& text, const std::string& round);
+    // The same, marked as the user's own (snapshot().sealed[].mine = true): for the drand view, so
+    // the user's messages are listed apart from what other modules (e.g. a game) seal.
+    std::string sealMine(const std::string& text, const std::string& round);
 
     // Open a tlock ciphertext (armored or binary age). {"ok":true,"plaintext","round"} once the
     // round is out; {"ok":false,"locked":true,"round","time"} before; {"ok":false,"pending":true}
     // while the round's signature is being fetched (call again).
     std::string open(const std::string& ciphertext);
 
-    // Drop a sealed item from the list (id from seal / snapshot().sealed). "" clears the list.
+    // Drop a sealed item from the list (id from seal / snapshot().sealed). "" clears the list,
+    // "mine" only the user's own, "others" only those sealed by other modules.
     std::string forgetSealed(const std::string& id);
 
     // Fetch the latest round over HTTP now (it is verified like any other).

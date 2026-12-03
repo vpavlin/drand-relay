@@ -175,10 +175,10 @@ Item {
         root.core("roundAt", [String(t)], function (raw) {
             var o = root.parse(raw)
             if (!o || o.ok === false) { done(o && o.error ? o.error : "No answer - is drand_core 0.2 installed?", true); return }
-            root.core("seal", [text, String(o.relayedRound)], function (raw2) {
+            root.core("sealMine", [text, String(o.relayedRound)], function (raw2) {
                 var s = root.parse(raw2)
                 if (!s || s.ok === false) { done(s && s.error ? s.error : "Seal failed - is drand_core 0.2 installed?", true); return }
-                done("Sealed to round #" + s.round + ", opens " + root.until(s.time), false)
+                done("Sealed to round #" + s.round + ", opens " + root.until(s.time) + " - it's under YOUR SEALED MESSAGES below and opens there by itself", false)
                 if (onDone) onDone()
                 root.refresh()
             })
@@ -543,22 +543,36 @@ Item {
                 }
             }
 
-            // Sealed messages, newest first; each opens by itself when its round is out.
-            Card {
+            // Sealed messages, newest first; each opens by itself when its round is out. The user's
+            // own (sealed here) first; what other modules sealed through drand_core (e.g. a game's
+            // timelocked keys) in a second, folded section.
+            Repeater {
+              model: [{ mine: true, title: "YOUR SEALED MESSAGES" }, { mine: false, title: "SEALED BY OTHER APPS" }]
+              delegate: Card {
+                id: sealedCard
+                required property var modelData
+                readonly property var items: root.sealed.filter(function (x) { return !!x.mine === sealedCard.modelData.mine })
+                property bool shown: modelData.mine
                 Layout.leftMargin: 20; Layout.rightMargin: 20
-                visible: root.sealed.length > 0
+                visible: items.length > 0
                 implicitHeight: sealedCol.implicitHeight + 32
                 ColumnLayout {
                     id: sealedCol
                     anchors.left: parent.left; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 16
                     spacing: 10
                     RowLayout {
-                        Label2 { text: "SEALED MESSAGES (" + root.sealed.length + ")" }
+                        Label2 { text: sealedCard.modelData.title + " (" + sealedCard.items.length + ")" }
                         Item { Layout.fillWidth: true }
-                        Btn { Layout.preferredWidth: 90; text: "Forget all"; onClicked: root.act("forgetSealed", [""], "Sealed messages forgotten") }
+                        Btn { visible: !sealedCard.modelData.mine; Layout.preferredWidth: 90; text: sealedCard.shown ? "Hide" : "Show"; onClicked: sealedCard.shown = !sealedCard.shown }
+                        Btn { Layout.preferredWidth: 90; text: "Forget all"; onClicked: root.act("forgetSealed", [sealedCard.modelData.mine ? "mine" : "others"], "Sealed messages forgotten") }
+                    }
+                    Text {
+                        visible: !sealedCard.modelData.mine && sealedCard.shown
+                        Layout.fillWidth: true; wrapMode: Text.Wrap; color: root.cSub; font.pixelSize: 12; textFormat: Text.PlainText
+                        text: "Sealed through drand_core by other modules (for example a game's timelocked orders). They open here too once their round is out."
                     }
                     Repeater {
-                        model: root.sealed
+                        model: sealedCard.shown ? sealedCard.items : []
                         delegate: Rectangle {
                             id: sealedItem
                             required property var modelData
@@ -605,6 +619,7 @@ Item {
                         }
                     }
                 }
+              }
             }
 
             RowLayout {
