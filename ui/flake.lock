@@ -1091,18 +1091,18 @@
       },
       "locked": {
         "dir": "core",
-        "lastModified": 1796301460,
-        "narHash": "sha256-YRRLqoy93UUNPaqIcH/4fE1t7b0/8blUIiHpSZ9s9VY=",
+        "lastModified": 1796306650,
+        "narHash": "sha256-Nmd/qK80qB+AOa2VdvyuMJC7TNNj+t/AyO9MJIK92q4=",
         "owner": "vpavlin",
         "repo": "drand-relay",
-        "rev": "9c5d87b74c189cf50968d3dac81ba4a6f66952a9",
+        "rev": "3d9a8425ac9b6d0cf7d0c16348d96cd163b8422b",
         "type": "github"
       },
       "original": {
         "dir": "core",
         "owner": "vpavlin",
         "repo": "drand-relay",
-        "rev": "9c5d87b74c189cf50968d3dac81ba4a6f66952a9",
+        "rev": "3d9a8425ac9b6d0cf7d0c16348d96cd163b8422b",
         "type": "github"
       }
     },
