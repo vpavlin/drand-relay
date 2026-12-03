@@ -177,7 +177,7 @@ Item {
             if (!o || o.ok === false) { done(o && o.error ? o.error : "No answer - is drand_core 0.2 installed?", true); return }
             root.core("sealMine", [text, String(o.relayedRound)], function (raw2) {
                 var s = root.parse(raw2)
-                if (!s || s.ok === false) { done(s && s.error ? s.error : "Seal failed - is drand_core 0.2 installed?", true); return }
+                if (!s || s.ok === false) { done(s && s.error ? s.error : "Seal failed - is drand_core 0.3.2 installed?", true); return }
                 done("Sealed to round #" + s.round + ", opens " + root.until(s.time) + " - it's under YOUR SEALED MESSAGES below and opens there by itself", false)
                 if (onDone) onDone()
                 root.refresh()
