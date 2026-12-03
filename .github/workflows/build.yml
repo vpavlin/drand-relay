@@ -58,3 +58,48 @@ jobs:
         with:
           name: lgx-${{ matrix.runner }}
           path: out/
+
+  # One package per module for all three platforms. A tag v* also puts them on a GitHub PRE-release
+  # (unsigned; signing and the Basecamp repos are the publisher agent's job, see RELEASING.md).
+  package:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - uses: DeterminateSystems/nix-installer-action@main
+        with:
+          extra-conf: |
+            extra-substituters = https://cache.nix.logos.co/public
+            extra-trusted-public-keys = public:Z1wyVBEx8PHbXujYB52Mysv9Rd8rWIhyQ3bQyef9yy4=
+            accept-flake-config = true
+      - name: Merge
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix build --accept-flake-config github:logos-co/logos-package/4bdd9041ebfbd06c2b22134afdcd27fce8a43f3c -o lgxtool
+          mkdir -p release
+          for d in core ui; do
+            name=$(jq -r .name $d/metadata.json); ver=$(jq -r .version $d/metadata.json)
+            LGX=$PWD/lgxtool/bin/lgx scripts/lgx-merge-platforms.sh -o "release/$name-$ver.lgx" \
+              dist/lgx-ubuntu-24.04/$name.lgx dist/lgx-ubuntu-24.04-arm/$name.lgx dist/lgx-macos-15/$name.lgx
+          done
+          (cd release && sha256sum *.lgx | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: merged
+          path: release/
+      - name: Pre-release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF_NAME" = "v$(jq -r .version core/metadata.json)" ] || { echo "tag and core version differ"; exit 1; }
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" --prerelease --title "drand $GITHUB_REF_NAME (CI build)" \
+            --notes "Built by CI for linux-amd64, linux-arm64 and darwin-arm64. Unsigned and not yet tested in Basecamp: install from the Basecamp repository instead."
