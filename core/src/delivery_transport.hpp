@@ -531,7 +531,9 @@ private:
         const bool wasReady = m_everReady;
         m_ready = true; m_starting = false; m_reconnecting = false; m_adopting = false; m_everReady = true;
         m_awaitStart = false; m_startAgainAtMs = 0; m_stopWaitSinceMs = 0; m_error.clear();
-        if (m_cfg.resubscribeAfterReady && !wasReady) subscribeReceive();
+        // Not again when frames already arrived: the receive subscription works, and a second one
+        // would hand on every frame twice.
+        if (m_cfg.resubscribeAfterReady && !wasReady && !m_rxBeforeReady) subscribeReceive();
         for (const auto &t : m_topics) doJoin(t);
         if (onReady) onReady();
     }
@@ -544,6 +546,9 @@ private:
             m_ops.channelCreate(topic, topic, m_cfg.senderFor ? m_cfg.senderFor(topic) : m_cfg.senderId, noop());
     }
     void receive(const std::string &topicArg, const std::string &senderArg, const J &payload, int64_t ts) {
+        // A message from an adopted node proves it is running (its connection status can lag for
+        // minutes, e.g. after this module was reloaded on a live node): ready now.
+        if (m_adopting && !m_ready) { m_rxBeforeReady = true; becomeReady(); }
         Frame f;
         switch (decodeReceived(topicArg, senderArg, payload, ts, f)) {
         case Decoded::Frame:
@@ -562,6 +567,7 @@ private:
 
     Ops m_ops; Config m_cfg;
     RecvCb m_handle;
+    bool m_rxBeforeReady = false;
     std::set<std::string> m_topics;
     bool m_ready = false, m_starting = false, m_reconnecting = false, m_everReady = false;
     bool m_awaitStart = false, m_startSubscribed = false;

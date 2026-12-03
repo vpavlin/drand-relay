@@ -33,6 +33,7 @@ Item {
 
     // ── core bridge
     readonly property string coreName: "drand_core"
+    readonly property string viewVersion: "0.3.3"   // keep equal to ui/metadata.json
     readonly property int callTimeoutMs: 20000
     function _deliver(cb, raw) {
         if (!cb) return
@@ -681,7 +682,7 @@ Item {
                         Btn {
                             Layout.preferredWidth: 150
                             text: "Copy diagnostics"
-                            onClicked: root.copy(JSON.stringify({ view: "0.2.0", core: root.version, topic: root.topic, node: root.node,
+                            onClicked: root.copy(JSON.stringify({ view: root.viewVersion, core: root.version, topic: root.topic, node: root.node,
                                                                   counters: root.counters, relay: root.relay, latest: root.latest ? root.latest.round : null }, null, 1))
                         }
                     }
@@ -690,7 +691,7 @@ Item {
                         text: "Rounds come from drand's quicknet (" + root.shortHex(root.chain.hash) + "), signed by the League of Entropy's threshold key. "
                               + "Every round is checked against quicknet's public key before it is shown, so a relay can't forge one. "
                               + "Received " + (root.counters.received || 0) + ", verified " + (root.counters.verified || 0)
-                              + ", rejected " + (root.counters.rejected || 0) + ".  drand_core " + root.version + " · view 0.2.0"
+                              + ", rejected " + (root.counters.rejected || 0) + ".  drand_core " + root.version + " · view " + root.viewVersion
                     }
                 }
             }
