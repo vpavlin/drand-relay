@@ -500,7 +500,7 @@ private:
     bool startAgainLater(const std::string &err) {
         if (isStartInProgress(err)) {
             warn("another module is starting the shared delivery node; waiting for it");
-            m_adopting = true; m_adoptStarted = true; m_adoptAtMs = 0;   // probe; don't start it again
+            m_adopting = true; m_adoptStarted = false; m_adoptAtMs = 0;  // probe; start it ourselves after adoptStartAfterSeconds if that start never finishes
             m_awaitStart = true; m_starting = false;
             probeAdopted();
             return true;
