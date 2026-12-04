@@ -33,7 +33,7 @@ Item {
 
     // ── core bridge
     readonly property string coreName: "drand_core"
-    readonly property string viewVersion: "0.3.3"   // keep equal to ui/metadata.json
+    readonly property string viewVersion: "0.3.4"   // keep equal to ui/metadata.json
     readonly property int callTimeoutMs: 20000
     function _deliver(cb, raw) {
         if (!cb) return

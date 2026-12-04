@@ -2,7 +2,7 @@
   "name": "drand_core",
   "display_name": "drand Core",
   "icon": "icon.png",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "type": "core",
   "interface": "universal",
   "category": "network",

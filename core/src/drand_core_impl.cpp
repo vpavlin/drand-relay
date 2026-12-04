@@ -34,7 +34,7 @@
 using json = nlohmann::json;
 using DT = loam::delivery::DeliveryTransport<LogosMap>;
 
-static const char* kVersion = "0.3.3";
+static const char* kVersion = "0.3.4";
 static const char* kTopic = "/drand/1/quicknet/json";
 static const int kWindowSecs = 600;
 static const size_t kKeepRounds = 600;
