@@ -493,8 +493,18 @@ public:
     // delivery_module 0.4 answers stop() before the node has stopped, and refuses a start until then
     // ("cannot start before a stop completes"). Not an error: start again every 2 s, after 3 minutes every 30 s.
     static bool isStillStopping(const std::string &err) { return err.find("before a stop completes") != std::string::npos; }
+    // Another module sharing the node started it at the same moment ("cannot start while a start is
+    // in progress"). Not an error either: that start will finish — wait for it like an adopted node.
+    static bool isStartInProgress(const std::string &err) { return err.find("start is in progress") != std::string::npos; }
 private:
     bool startAgainLater(const std::string &err) {
+        if (isStartInProgress(err)) {
+            warn("another module is starting the shared delivery node; waiting for it");
+            m_adopting = true; m_adoptStarted = true; m_adoptAtMs = 0;   // probe; don't start it again
+            m_awaitStart = true; m_starting = false;
+            probeAdopted();
+            return true;
+        }
         if (!isStillStopping(err)) return false;
         const long long now = steadyMs();
         if (m_stopWaitSinceMs == 0) m_stopWaitSinceMs = now;
